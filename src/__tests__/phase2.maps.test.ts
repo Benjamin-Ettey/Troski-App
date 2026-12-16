@@ -4,7 +4,7 @@ import {
   mapsService,
   MapsError,
   type FetchLike,
-} from "../services/maps/maps.service";
+} from "../matching/maps.service";
 import { estimateFareService } from "../services/booking/booking.service";
 
 // Fake fetch that answers by URL: Geocoding API vs Routes API vs Route Matrix.

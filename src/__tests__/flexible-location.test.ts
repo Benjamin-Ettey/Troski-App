@@ -1,4 +1,4 @@
-import { resolvePlace, nearestTown } from "../utils/locationLookup";
+import { resolvePlace, nearestTown } from "../matching/locationLookup";
 
 // Offline: resolvePlace lets pickup/destination be a dropped pin (coords) or a
 // town name, deriving the pricing zone from the nearest dataset town.

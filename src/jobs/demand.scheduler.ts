@@ -1,5 +1,5 @@
 import cron from "node-cron";
-import { runClustering } from "../services/booking/demand.service";
+import { runClustering } from "../matching/demand.service";
 import { runSingleton } from "../services/scheduler/leaderLock";
 
 const LOCK_TTL_MS = 2 * 60 * 1000;

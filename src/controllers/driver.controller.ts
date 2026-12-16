@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import * as driverService from "../services/driver/driver.service";
 import * as runService from "../services/driver/run.service";
-import * as demandService from "../services/booking/demand.service";
+import * as demandService from "../matching/demand.service";
 
 export const submitKyc = async (req: Request, res: Response): Promise<void> => {
   const files = req.files as { [fieldname: string]: Express.Multer.File[] };

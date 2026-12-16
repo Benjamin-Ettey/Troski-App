@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { mapsService, isMapsConfigured } from "../src/services/maps/maps.service";
+import { mapsService, isMapsConfigured } from "../src/matching/maps.service";
 
 /**
  * Manual Phase 2 check: exercises the real Google Maps integration end-to-end.

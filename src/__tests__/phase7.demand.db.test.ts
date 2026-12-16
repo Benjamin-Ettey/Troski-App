@@ -10,7 +10,7 @@ import {
   runClustering,
   listDemandForDriverService,
   acceptDemandService,
-} from "../services/booking/demand.service";
+} from "../matching/demand.service";
 import type { LocationPoint } from "../types/booking.types";
 import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 

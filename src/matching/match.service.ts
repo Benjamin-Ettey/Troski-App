@@ -1,23 +1,23 @@
 import { StatusCodes } from "http-status-codes";
 import { Types } from "mongoose";
-import Booking from "../../models/Booking";
-import { ServiceResponse } from "../auth/local/auth.service";
-import type { BookingStatus } from "../../types/booking.types";
-import { findNearbyRuns } from "../driver/run.service";
+import Booking from "../models/Booking";
+import { ServiceResponse } from "../services/auth/local/auth.service";
+import type { BookingStatus } from "../types/booking.types";
+import { findNearbyRuns } from "../services/driver/run.service";
 import {
   resolveTown,
   nearestTown,
   haversineKm,
-} from "../../utils/locationLookup";
+} from "./locationLookup";
 import {
   decodePolyline,
   nearestPointOnPath,
   type Point,
-} from "../../utils/polyline";
-import { calculateRouteFare } from "../fare/fare.service";
+} from "./polyline";
+import { calculateRouteFare } from "./fare.service";
 import { recordDemand, runClustering } from "./demand.service";
-import zonesConfig from "../../data/zonesConfig";
-import { publish } from "../realtime/sse";
+import zonesConfig from "../data/zonesConfig";
+import { publish } from "../services/realtime/sse";
 
 const SEARCH_RADIUS_KM = 5;
 const DEST_CORRIDOR_KM = Number(process.env.MATCH_DEST_CORRIDOR_KM || 1.5);

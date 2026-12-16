@@ -1,8 +1,8 @@
 import { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
 import * as bookingService from "../services/booking/booking.service";
-import { matchRideService } from "../services/booking/match.service";
-import { getDemandStatusService } from "../services/booking/demand.service";
+import { matchRideService } from "../matching/match.service";
+import { getDemandStatusService } from "../matching/demand.service";
 import { bookingChannel } from "../services/booking/tracking.service";
 import { subscribe, sendTo } from "../services/realtime/sse";
 import Booking from "../models/Booking";

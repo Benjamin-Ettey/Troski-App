@@ -1,5 +1,5 @@
-import { assessCorridor } from "../services/booking/match.service";
-import { encodePolyline, decodePolyline, type Point } from "../utils/polyline";
+import { assessCorridor } from "../matching/match.service";
+import { encodePolyline, decodePolyline, type Point } from "../matching/polyline";
 
 // A straight west->east route along lat 5.50, lng -0.30 .. -0.10.
 const route: Point[] = Array.from({ length: 11 }, (_, i) => ({

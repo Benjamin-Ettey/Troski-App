@@ -1,4 +1,4 @@
-import { assessTiming } from "../services/booking/match.service";
+import { assessTiming } from "../matching/match.service";
 
 // readyIn = walk + buffer (default 2). feasible = readyIn <= vanEta AND
 // wait (vanEta - readyIn) <= maxWait (default 10).

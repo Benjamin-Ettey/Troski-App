@@ -1,6 +1,6 @@
 import Booking from "../../models/Booking";
 import { publish, bookingChannel } from "../realtime/sse";
-import { haversineKm } from "../../utils/locationLookup";
+import { haversineKm } from "../../matching/locationLookup";
 import { completeBooking } from "./lifecycle.service";
 import type { BookingStatus } from "../../types/booking.types";
 

@@ -4,7 +4,7 @@ import {
   toCell,
   DEMAND_H3_RES,
   type DemandItem,
-} from "../jobs/demand.core";
+} from "../matching/demand.core";
 
 const item = (
   id: string,

@@ -8,7 +8,7 @@ import WebhookEvent from "../../models/WebhookEvent";
 import { ServiceResponse } from "../auth/local/auth.service";
 import { postTransaction } from "./ledger.service";
 import { driverWalletKey } from "./ledger.core";
-import { calculateRouteFare } from "../fare/fare.service";
+import { calculateRouteFare } from "../../matching/fare.service";
 import zonesConfig from "../../data/zonesConfig";
 import { paystackService, type PaystackService } from "./paystack.service";
 import { publish, bookingChannel } from "../realtime/sse";

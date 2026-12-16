@@ -1,4 +1,4 @@
-import { decodePolyline, nearestPointOnPath } from "../utils/polyline";
+import { decodePolyline, nearestPointOnPath } from "../matching/polyline";
 
 describe("Booking Phase 4 — polyline decode", () => {
   it("decodes Google's canonical example", () => {

@@ -3,9 +3,9 @@ import { StatusCodes } from "http-status-codes";
 import User from "../models/User";
 import Booking from "../models/Booking";
 import DriverRun from "../models/DriverRun";
-import { matchRideService } from "../services/booking/match.service";
-import { resolveTown } from "../utils/locationLookup";
-import { encodePolyline, type Point } from "../utils/polyline";
+import { matchRideService } from "../matching/match.service";
+import { resolveTown } from "../matching/locationLookup";
+import { encodePolyline, type Point } from "../matching/polyline";
 import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 
 // Passenger in Accra; destination is "Mim" (resolved to its real zone/coords).
