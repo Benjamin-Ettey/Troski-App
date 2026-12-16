@@ -4,10 +4,10 @@ import User from "../models/User";
 import DriverProfile from "../models/DriverProfile";
 import Booking from "../models/Booking";
 import DriverRun from "../models/DriverRun";
-import { completeBooking } from "../services/booking/lifecycle.service";
-import { broadcastRunLocation } from "../services/booking/tracking.service";
+import { completeBooking } from "../booking/lifecycle.service";
+import { broadcastRunLocation } from "../booking/tracking.service";
 import { endRunService } from "../services/driver/run.service";
-import { cancelBookingService } from "../services/booking/booking.service";
+import { cancelBookingService } from "../booking/booking.service";
 import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 
 const DEST = { lat: 5.66, lng: -0.1 };

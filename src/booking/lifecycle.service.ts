@@ -1,8 +1,16 @@
+/*
+ * THE END-OF-TRIP CLERK — tidying up when a ride finishes.
+ *
+ * In plain words: when a trip ends (or is called off), this file does the
+ * closing paperwork — pay the driver and free up the seat if the ride happened,
+ * or refund the passenger if it didn't, and let the passenger's app know.
+ */
+
 import { Types } from "mongoose";
-import Booking from "../../models/Booking";
-import DriverRun from "../../models/DriverRun";
-import { paymentService } from "../payment/payment.service";
-import { publish, bookingChannel } from "../realtime/sse";
+import Booking from "../models/Booking";
+import DriverRun from "../models/DriverRun";
+import { paymentService } from "../services/payment/payment.service";
+import { publish, bookingChannel } from "../services/realtime/sse";
 
 export const returnSeatToRun = async (
   runId: Types.ObjectId | string,

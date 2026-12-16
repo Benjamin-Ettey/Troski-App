@@ -9,6 +9,7 @@ describe("Payments Step 4 — earnings split", () => {
       "ACCRA_CBD",
       "NORTH_ACC",
       12,
+      1,
     );
     expect(driverShare + platformShare).toBeCloseTo(7, 2);
     expect(driverShare).toBeGreaterThan(platformShare);
@@ -17,8 +18,8 @@ describe("Payments Step 4 — earnings split", () => {
   });
 
   it("scales with the held amount", () => {
-    const one = splitEarnings(7, "ACCRA_CBD", "NORTH_ACC", 12);
-    const two = splitEarnings(14, "ACCRA_CBD", "NORTH_ACC", 12);
+    const one = splitEarnings(7, "ACCRA_CBD", "NORTH_ACC", 12, 1);
+    const two = splitEarnings(14, "ACCRA_CBD", "NORTH_ACC", 12, 1);
     expect(two.driverShare).toBeGreaterThan(one.driverShare);
     expect(two.driverShare + two.platformShare).toBeCloseTo(14, 2);
   });
@@ -29,6 +30,7 @@ describe("Payments Step 4 — earnings split", () => {
       "KUMASI_CBD",
       "KUMASI_NORTH",
       5,
+      1,
     );
     expect(driverShare + platformShare).toBeCloseTo(7.77, 2);
   });

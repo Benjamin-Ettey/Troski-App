@@ -1,16 +1,25 @@
+/*
+ * THE BOOKING DESK — the everyday handling of a ride booking.
+ *
+ * In plain words: this file does the ordinary jobs around a booking — give a
+ * fare estimate, let a driver accept or decline, move a trip along its stages
+ * (arrived → started → finished), cancel a ride, and list a person's rides.
+ * Think of it as the front desk for everything that happens to a booking.
+ */
+
 import { StatusCodes } from "http-status-codes";
 import mongoose, { Types } from "mongoose";
-import Booking from "../../models/Booking";
-import DriverProfile from "../../models/DriverProfile";
-import DriverRun from "../../models/DriverRun";
-import { ServiceResponse } from "../auth/local/auth.service";
-import { haversineKm } from "../../matching/locationLookup";
-import { calculateRouteFare } from "../../matching/fare.service";
-import { paymentService } from "../payment/payment.service";
+import Booking from "../models/Booking";
+import DriverProfile from "../models/DriverProfile";
+import DriverRun from "../models/DriverRun";
+import { ServiceResponse } from "../services/auth/local/auth.service";
+import { haversineKm } from "../matching/locationLookup";
+import { calculateRouteFare } from "../matching/fare.service";
+import { paymentService } from "../services/payment/payment.service";
 import { completeBooking, returnSeatToRun } from "./lifecycle.service";
-import { publish, bookingChannel } from "../realtime/sse";
-import zonesConfig from "../../data/zonesConfig";
-import type { BookingStatus, CancelledBy } from "../../types/booking.types";
+import { publish, bookingChannel } from "../services/realtime/sse";
+import zonesConfig from "../data/zonesConfig";
+import type { BookingStatus, CancelledBy } from "../types/booking.types";
 
 const REQUEST_EXPIRY_MINUTES = 15;
 

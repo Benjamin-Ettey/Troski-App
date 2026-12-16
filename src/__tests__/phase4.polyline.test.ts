@@ -1,4 +1,9 @@
-import { decodePolyline, nearestPointOnPath } from "../matching/polyline";
+import {
+  decodePolyline,
+  encodePolyline,
+  nearestPointOnPath,
+  type Point,
+} from "../matching/polyline";
 
 describe("Booking Phase 4 — polyline decode", () => {
   it("decodes Google's canonical example", () => {
@@ -38,5 +43,18 @@ describe("Booking Phase 4 — polyline decode", () => {
 
   it("returns null for an empty path", () => {
     expect(nearestPointOnPath([], 5, -0.2)).toBeNull();
+  });
+
+  it("encode/decode round-trips to the original points", () => {
+    const route: Point[] = Array.from({ length: 11 }, (_, i) => ({
+      lat: 5.5,
+      lng: -0.3 + i * 0.02,
+    }));
+    const decoded = decodePolyline(encodePolyline(route));
+    expect(decoded).toHaveLength(route.length);
+    decoded.forEach((pt, i) => {
+      expect(pt.lat).toBeCloseTo(route[i].lat, 5);
+      expect(pt.lng).toBeCloseTo(route[i].lng, 5);
+    });
   });
 });

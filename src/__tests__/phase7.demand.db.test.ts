@@ -16,7 +16,7 @@ import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 
 const ORIGIN = { lat: 5.6, lng: -0.2 };
 const DEST: LocationPoint = {
-  town: "Madina", zoneId: "NORTH_ACC", latitude: 5.68, longitude: -0.16,
+  latitude: 5.68, longitude: -0.16,
 };
 
 beforeAll(async () => {

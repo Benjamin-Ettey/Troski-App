@@ -5,7 +5,7 @@ import {
   MapsError,
   type FetchLike,
 } from "../matching/maps.service";
-import { estimateFareService } from "../services/booking/booking.service";
+import { estimateFareService } from "../booking/booking.service";
 
 // Fake fetch that answers by URL: Geocoding API vs Routes API vs Route Matrix.
 const fakeFetch: FetchLike = async (url) => {
@@ -110,10 +110,10 @@ describe("Phase 2 — fare estimate falls back when Google is unavailable", () =
   it("still returns a valid fare (no DB, no network needed)", async () => {
     // The singleton has no key in the test env, so quoteFare falls back to
     // straight-line distance.
-    const result = await estimateFareService("Goaso", "Mim", 2);
+    const result = await estimateFareService(6.8, -2.52, 6.75, -2.5, 2);
     expect(result.status).toBe(StatusCodes.OK);
     expect(result.data.distanceKm).toBeGreaterThan(0);
-    expect(result.data.total).toBeGreaterThan(0);
+    expect(result.data.fare.finalFare).toBeGreaterThan(0);
     expect(mapsService).toBeDefined();
   });
 });

@@ -1,3 +1,12 @@
+/*
+ * THE GROUPING MATHS for the demand board.
+ *
+ * In plain words: this is the pure calculation that decides which waiting
+ * passengers count as "the same area, going the same way." It lays a grid of
+ * little hexagons over the map and groups people who land in the same (or a
+ * touching) hexagon heading to the same place. No database — just the maths.
+ */
+
 import { latLngToCell, gridDisk } from "h3-js";
 
 export const DEMAND_H3_RES = 8;

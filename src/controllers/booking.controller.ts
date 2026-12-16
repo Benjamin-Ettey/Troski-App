@@ -1,9 +1,9 @@
 import { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
-import * as bookingService from "../services/booking/booking.service";
+import * as bookingService from "../booking/booking.service";
 import { matchRideService } from "../matching/match.service";
 import { getDemandStatusService } from "../matching/demand.service";
-import { bookingChannel } from "../services/booking/tracking.service";
+import { bookingChannel } from "../booking/tracking.service";
 import { subscribe, sendTo } from "../services/realtime/sse";
 import Booking from "../models/Booking";
 import DriverProfile from "../models/DriverProfile";
@@ -12,7 +12,7 @@ import type { CancelledBy } from "../types/booking.types";
 import {
   canAccessRideDetails,
   getBookingRideDetailsService,
-} from "../services/booking/booking.service";
+} from "../booking/booking.service";
 
 export const trackBooking = async (
   req: Request,

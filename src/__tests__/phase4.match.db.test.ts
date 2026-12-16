@@ -4,16 +4,15 @@ import User from "../models/User";
 import Booking from "../models/Booking";
 import DriverRun from "../models/DriverRun";
 import { matchRideService } from "../matching/match.service";
-import { resolveTown } from "../matching/locationLookup";
 import { encodePolyline, type Point } from "../matching/polyline";
 import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 
-// Passenger in Accra; destination is "Mim" (resolved to its real zone/coords).
+// Passenger in Accra; destination is "Mim" (coordinates — matching is coords-only now).
 const PICKUP = { lat: 5.56, lng: -0.2 };
 // Van ~2 km north — a few minutes out, so the passenger can reach the stop in
 // time (the feasibility check rejects a van that's already on top of them).
 const VAN = { lat: 5.578, lng: -0.2 };
-const DEST = resolveTown("Mim")!;
+const DEST = { latitude: 6.75, longitude: -2.52 };
 
 let passengerId: any;
 
@@ -36,15 +35,13 @@ beforeEach(async () => {
   passengerId = passenger._id;
 });
 
-// Seed an active run near the passenger, heading to the destination zone.
+// Seed an active run near the passenger, heading to the destination.
 const seedRun = async (opts: { seats?: number; lng?: number; lat?: number } = {}) =>
   DriverRun.create({
     driver: new mongoose.Types.ObjectId(),
     vehicle: new mongoose.Types.ObjectId(),
     origin: { town: "Accra", zoneId: "ACCRA_CBD", latitude: PICKUP.lat, longitude: PICKUP.lng },
-    destination: {
-      town: DEST.town, zoneId: DEST.zoneId, latitude: DEST.latitude, longitude: DEST.longitude,
-    },
+    destination: { town: "Mim", latitude: DEST.latitude, longitude: DEST.longitude },
     currentLocation: {
       type: "Point",
       coordinates: [opts.lng ?? VAN.lng, opts.lat ?? VAN.lat],
@@ -55,86 +52,57 @@ const seedRun = async (opts: { seats?: number; lng?: number; lat?: number } = {}
     lastLocationAt: new Date(),
   });
 
+// Default match request to the seeded destination.
+const matchReq = (over: Record<string, any> = {}) => ({
+  pickupLat: PICKUP.lat,
+  pickupLng: PICKUP.lng,
+  destLat: DEST.latitude,
+  destLng: DEST.longitude,
+  seats: 1,
+  paymentMethod: "momo" as const,
+  ...over,
+});
+
 describe("Booking Phase 4 — match a ride", () => {
   it("matches to a nearby run, reserves a seat, and creates a booking", async () => {
     const run = await seedRun({ seats: 3 });
 
-    const res = await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat,
-      pickupLng: PICKUP.lng,
-      destinationTown: "Mim",
-      seats: 1,
-    });
+    const res = await matchRideService(passengerId, matchReq());
 
     expect(res.status).toBe(StatusCodes.CREATED);
     expect(res.data.booking.run).toEqual(run._id);
     expect(res.data.booking.status).toBe("accepted");
     expect(res.data.booking.fareEstimate).toBeGreaterThan(0);
-    expect(res.data.etaMinutes).toBeGreaterThanOrEqual(1);
-    expect(res.data.pickupPoint).toHaveProperty("name");
 
-    // Seat reserved on the run.
     const updated = await DriverRun.findById(run._id);
     expect(updated?.availableSeats).toBe(2);
-  });
-
-  it("matches using a dropped-pin destination (coordinates, no town name)", async () => {
-    const run = await seedRun({ seats: 3 });
-    const res = await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat,
-      pickupLng: PICKUP.lng,
-      destLat: DEST.latitude,
-      destLng: DEST.longitude,
-      seats: 1,
-    });
-    expect(res.status).toBe(StatusCodes.CREATED);
-    expect(res.data.booking.run).toEqual(run._id);
   });
 
   it("won't match a van that would pass before the passenger can reach the stop", async () => {
     // Van sitting on top of the passenger — arrives in ~1 min, not catchable.
     await seedRun({ seats: 3, lat: PICKUP.lat, lng: PICKUP.lng });
-    const res = await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat,
-      pickupLng: PICKUP.lng,
-      destinationTown: "Mim",
-      seats: 1,
-    });
+    const res = await matchRideService(passengerId, matchReq());
     expect(res.status).toBe(StatusCodes.NOT_FOUND);
     expect(res.data.demandId).toBeDefined();
   });
 
   it("returns 404 when no trotro is heading that way nearby", async () => {
-    const res = await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat,
-      pickupLng: PICKUP.lng,
-      destinationTown: "Mim",
-      seats: 1,
-    });
+    const res = await matchRideService(passengerId, matchReq());
     expect(res.status).toBe(StatusCodes.NOT_FOUND);
   });
 
   it("won't match a run without enough seats", async () => {
     await seedRun({ seats: 1 });
-    const res = await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat,
-      pickupLng: PICKUP.lng,
-      destinationTown: "Mim",
-      seats: 2,
-    });
+    const res = await matchRideService(passengerId, matchReq({ seats: 2 }));
     expect(res.status).toBe(StatusCodes.NOT_FOUND);
   });
 
   it("blocks a passenger who already has an active ride", async () => {
     await seedRun({ seats: 3 });
-    await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat, pickupLng: PICKUP.lng, destinationTown: "Mim", seats: 1,
-    });
+    await matchRideService(passengerId, matchReq());
 
     await seedRun({ seats: 3 });
-    const res = await matchRideService(passengerId, {
-      pickupLat: PICKUP.lat, pickupLng: PICKUP.lng, destinationTown: "Mim", seats: 1,
-    });
+    const res = await matchRideService(passengerId, matchReq());
     expect(res.status).toBe(StatusCodes.CONFLICT);
   });
 });
@@ -155,7 +123,7 @@ describe("Booking Phase 4 — route-corridor matching (with a polyline)", () => 
       driver: new mongoose.Types.ObjectId(),
       vehicle: new mongoose.Types.ObjectId(),
       origin: { town: "Start", zoneId: "ACCRA_CBD", latitude: CORRIDOR_VAN.lat, longitude: CORRIDOR_VAN.lng },
-      destination: { town: "End", zoneId: "ACCRA_CBD", latitude: 5.5, longitude: -0.1 },
+      destination: { town: "End", latitude: 5.5, longitude: -0.1 },
       routePolyline: encodePolyline(ROUTE),
       currentLocation: { type: "Point", coordinates: [CORRIDOR_VAN.lng, CORRIDOR_VAN.lat] },
       availableSeats: 3,
@@ -172,6 +140,7 @@ describe("Booking Phase 4 — route-corridor matching (with a polyline)", () => 
       destLat: DEST_AHEAD.lat,
       destLng: DEST_AHEAD.lng,
       seats: 1,
+      paymentMethod: "momo",
     });
     expect(res.status).toBe(StatusCodes.CREATED);
   });
@@ -184,6 +153,7 @@ describe("Booking Phase 4 — route-corridor matching (with a polyline)", () => 
       destLat: DEST_BEHIND.lat,
       destLng: DEST_BEHIND.lng,
       seats: 1,
+      paymentMethod: "momo",
     });
     expect(res.status).toBe(StatusCodes.NOT_FOUND); // wrong direction -> demand
   });

@@ -1,5 +1,5 @@
 import cron from "node-cron";
-import { expireStaleRequests } from "../services/booking/booking.service";
+import { expireStaleRequests } from "../booking/booking.service";
 import { runSingleton } from "../services/scheduler/leaderLock";
 
 const LOCK_TTL_MS = 60 * 1000; // 1 minute

@@ -1,3 +1,13 @@
+/*
+ * THE MAP HELPER — our link to Google Maps.
+ *
+ * In plain words: this file asks Google things like "how far apart are these two
+ * places, and how long to drive or walk between them?" and "what are the map
+ * coordinates of this address?". The rest of the app leans on it for distances,
+ * travel times, and the shape of a road. If Google isn't available, the app
+ * falls back to rough straight-line guesses instead.
+ */
+
 export class MapsError extends Error {
   constructor(message: string) {
     super(message);

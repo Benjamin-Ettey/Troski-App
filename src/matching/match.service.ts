@@ -1,3 +1,14 @@
+/*
+ * THE MATCHER — the brain that pairs a passenger with a trotro.
+ *
+ * In plain words: when someone wants a ride, this file looks at the trotros
+ * driving nearby, works out which one is going their way, finds a safe spot on
+ * that trotro's route for the person to walk to and wait, checks they can get
+ * there in time to catch it (a trotro doesn't stop and wait around), and then
+ * books them a seat. If no trotro fits, it remembers the request so a new route
+ * can be offered later (that part lives in demand.service).
+ */
+
 import { StatusCodes } from "http-status-codes";
 import { Types } from "mongoose";
 import Booking from "../models/Booking";

@@ -1,8 +1,17 @@
-import Booking from "../../models/Booking";
-import { publish, bookingChannel } from "../realtime/sse";
-import { haversineKm } from "../../matching/locationLookup";
+/*
+ * THE LIVE TRACKER — the moving dot on the passenger's map.
+ *
+ * In plain words: every few seconds the driver's phone sends where the trotro
+ * is. This file passes that location to the waiting passenger so they watch it
+ * approach, nudges them to "start walking to the stop" when it's close, and
+ * marks the trip finished automatically once the trotro reaches the destination.
+ */
+
+import Booking from "../models/Booking";
+import { publish, bookingChannel } from "../services/realtime/sse";
+import { haversineKm } from "../matching/locationLookup";
 import { completeBooking } from "./lifecycle.service";
-import type { BookingStatus } from "../../types/booking.types";
+import type { BookingStatus } from "../types/booking.types";
 
 const ALERT_THRESHOLD_MIN = 3;
 const URBAN_SPEED_KMH = 25;

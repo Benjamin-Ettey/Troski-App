@@ -1,3 +1,11 @@
+/*
+ * THE PRICE CALCULATOR — works out how much a trip costs.
+ *
+ * In plain words: given where you start, where you're going, and how far it is,
+ * this file figures out the fare and splits it into the driver's share and
+ * Troski's share. It's just the maths behind the price tag.
+ */
+
 export const calculateRouteFare = ({
   pickupZone,
   dropoffZone,

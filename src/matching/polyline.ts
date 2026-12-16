@@ -1,3 +1,12 @@
+/*
+ * THE ROUTE-LINE TOOLKIT.
+ *
+ * In plain words: a trotro's route is a wiggly line on the map. Google sends
+ * that line to us as a short scrambled code. This file unscrambles the code back
+ * into a list of points (and can scramble it up again), and finds the point on
+ * that line closest to a passenger — which becomes their boarding spot.
+ */
+
 import { haversineKm } from "./locationLookup";
 
 export type Point = { lat: number; lng: number };

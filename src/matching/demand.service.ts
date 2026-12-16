@@ -1,3 +1,12 @@
+/*
+ * THE DEMAND BOARD — creating new routes when people want them.
+ *
+ * In plain words: sometimes no trotro is going where a passenger wants. This
+ * file writes those unmet requests onto a "board." When enough people (5 or
+ * more) want the same trip from the same area, it bundles them together and
+ * offers a nearby driver the chance to run that brand-new route.
+ */
+
 import { StatusCodes } from "http-status-codes";
 import { Types } from "mongoose";
 import DemandRequest from "../models/DemandRequest";

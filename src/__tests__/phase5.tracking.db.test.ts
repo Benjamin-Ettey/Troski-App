@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import User from "../models/User";
 import Booking from "../models/Booking";
 import DriverRun from "../models/DriverRun";
-import { broadcastRunLocation, bookingChannel } from "../services/booking/tracking.service";
+import { broadcastRunLocation, bookingChannel } from "../booking/tracking.service";
 import { subscribe } from "../services/realtime/sse";
 import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 

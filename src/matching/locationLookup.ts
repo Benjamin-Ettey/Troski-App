@@ -1,3 +1,11 @@
+/*
+ * THE DISTANCE RULER.
+ *
+ * In plain words: this file measures how far apart two points on the map are, in
+ * a straight line. Many other parts of the app use it to say "these two spots
+ * are about X kilometres apart."
+ */
+
 const EARTH_RADIUS_KM = 6371;
 const toRadians = (deg: number): number => (deg * Math.PI) / 180;
 
