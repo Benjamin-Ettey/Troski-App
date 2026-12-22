@@ -6,6 +6,15 @@
   <component name="ChangeListManager">
     <list default="true" id="564ac165-5879-4255-b187-31d269c93d35" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/package-lock.json" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/package-lock.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/package.json" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/package.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/public/favicon.svg" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/public/favicon.svg" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/App.css" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/App.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/index.css" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/index.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/main.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/main.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/vite.config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/vite.config.ts" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
