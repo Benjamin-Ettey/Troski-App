@@ -4,16 +4,25 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="564ac165-5879-4255-b187-31d269c93d35" name="Changes" comment="Package.json and workspace.xlm files updates">
-      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/assets/download.png" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/assets/homescreen.png" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/assets/matchscreen.png" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/assets/searchdriver.png" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/assets/selectride.png" afterDir="false" />
+    <list default="true" id="564ac165-5879-4255-b187-31d269c93d35" name="Changes" comment="clear unused links">
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/components/RideHistory.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/data/applications.ts" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Application.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/ApplicationReview.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/AuditLogs.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/DriverHistory.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Drivers.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/MessageLogs.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/PassengerHistory.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Passengers.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Refunds.tsx" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Reports.tsx" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/pages/Contact.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/pages/Contact.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/pages/Home.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/pages/Home.tsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/pages/HowItWorks.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/Troski-Website/src/pages/HowItWorks.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/App.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/App.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/components/Sidebar.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/components/Sidebar.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/layouts/DashboardLayout.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/layouts/DashboardLayout.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Login.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Login.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Overview.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/Frontend/Troski-Web/AdminDashboard/src/pages/Overview.tsx" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -69,7 +78,7 @@
     &quot;git-widget-placeholder&quot;: &quot;development&quot;,
     &quot;javascript.preferred.runtime.type.id&quot;: &quot;node&quot;,
     &quot;junie.onboarding.icon.badge.shown&quot;: &quot;true&quot;,
-    &quot;last_opened_file_path&quot;: &quot;D:/Troski-App/Frontend/Troski-Web/Troski-Website/src/assets&quot;,
+    &quot;last_opened_file_path&quot;: &quot;D:/Troski-App/Frontend/Troski-Web/AdminDashboard/src/assets&quot;,
     &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
     &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
     &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
@@ -77,17 +86,17 @@
     &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
     &quot;settings.editor.selected.configurable&quot;: &quot;settings.typescriptcompiler&quot;,
     &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;,
-    &quot;ts.external.directory.path&quot;: &quot;D:\\Troski-App\\Frontend\\driver-app\\Troski-Driver\\node_modules\\typescript\\lib&quot;,
+    &quot;ts.external.directory.path&quot;: &quot;D:\\Troski-App\\Frontend\\Troski-Web\\AdminDashboard\\node_modules\\typescript\\lib&quot;,
     &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
 }</component>
   <component name="RecentsManager">
     <key name="CopyFile.RECENT_KEYS">
+      <recent name="D:\Troski-App\Frontend\Troski-Web\AdminDashboard\src\assets" />
       <recent name="D:\Troski-App\Frontend\Troski-Web\Troski-Website\src\assets" />
       <recent name="D:\Troski-App\Frontend\Troski-Web\Troski-Website\public\fonts" />
       <recent name="D:\Troski-App\Troski-Web\Troski-Website\src\assets" />
       <recent name="D:\Troski-App\Troski-Web\Troski-Website\public" />
-      <recent name="D:\Troski-App\passenger-app\Troski\assets\images" />
     </key>
     <key name="MoveFile.RECENT_KEYS">
       <recent name="D:\Troski-App\Frontend\Troski-Web\Troski-Website\src\assets" />
@@ -229,7 +238,9 @@
       <workItem from="1793044630461" duration="4865000" />
       <workItem from="1793097294051" duration="6855000" />
       <workItem from="1794863106940" duration="16375000" />
-      <workItem from="1795355562520" duration="427000" />
+      <workItem from="1795355562520" duration="8807000" />
+      <workItem from="1797878525540" duration="7051000" />
+      <workItem from="1797923982147" duration="12892000" />
     </task>
     <task id="LOCAL-00001" summary="Added custom components in the components directory">
       <option name="closed" value="true" />
@@ -295,7 +306,23 @@
       <option name="project" value="LOCAL" />
       <updated>1794937161877</updated>
     </task>
-    <option name="localTasksCounter" value="9" />
+    <task id="LOCAL-00009" summary="Package.json and workspace.xlm files updates">
+      <option name="closed" value="true" />
+      <created>1795356294912</created>
+      <option name="number" value="00009" />
+      <option name="presentableId" value="LOCAL-00009" />
+      <option name="project" value="LOCAL" />
+      <updated>1795356294913</updated>
+    </task>
+    <task id="LOCAL-00010" summary="Package.json and workspace.xlm files updates">
+      <option name="closed" value="true" />
+      <created>1795356302711</created>
+      <option name="number" value="00010" />
+      <option name="presentableId" value="LOCAL-00010" />
+      <option name="project" value="LOCAL" />
+      <updated>1795356302711</updated>
+    </task>
+    <option name="localTasksCounter" value="11" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -307,7 +334,9 @@
     <MESSAGE value="Designed and added the apps images(i.e: splash-icon, app icon and the like...) into the assets/images folder and also changed the background color for the splash screen to the primary color &quot;#ffcc00&quot; for both dark mode and light mode. This changes was made for both the driver and passenger folders" />
     <MESSAGE value="Finished all sign up, login, and onboarding screens." />
     <MESSAGE value="Merge pull request #11 from Benjamin-Ettey/development&#10;&#10;Finished passenger app completely by adding dark modes and other erro…" />
-    <option name="LAST_COMMIT_MESSAGE" value="Merge pull request #11 from Benjamin-Ettey/development&#10;&#10;Finished passenger app completely by adding dark modes and other erro…" />
+    <MESSAGE value="Package.json and workspace.xlm files updates" />
+    <MESSAGE value="clear unused links" />
+    <option name="LAST_COMMIT_MESSAGE" value="clear unused links" />
   </component>
   <component name="github-copilot-workspace">
     <instructionFileLocations>
