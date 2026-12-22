@@ -3,6 +3,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import logo from "../assets/logo.svg";
 import useAuth from "../hooks/useAuth";
+import yellowbg from "../assets/yellowbg.jpeg";
 
 const inputClass =
   "h-12 w-full rounded-lg border border-ink/15 bg-white px-4 text-base outline-none transition placeholder:text-ink/35 focus:border-ink focus:ring-1 focus:ring-ink";
@@ -39,19 +40,29 @@ const Login = () => {
   };
 
   return (
-    <div className="grid min-h-svh lg:grid-cols-2">
+    <div className="grid min-h-svh lg:w-full lg:flex lg:flex-row">
       {/* Brand panel (large screens only) */}
-      <div className="hidden flex-col justify-between bg-ink p-12 text-white lg:flex">
-        <img src={logo} alt="Troski" width={96} height={64} />
+      <div
+          className="hidden flex-col justify-between p-12 w-full text-white lg:flex bg-cover bg-center bg-no-repeat"
+          style={{ backgroundImage: `url(${yellowbg})` }}
+      >
 
-        <div className="max-w-md">
-          <h2 className="text-4xl font-bold leading-tight">
-            Driver verification, all in one place.
+        <div className="max-w-md mt-12">
+          <h2 className="text-4xl font-medium leading-tight">
+            User Verification, All in One Place.
           </h2>
           <p className="mt-4 text-white/60">
-            Review applications, check documents and keep Troski's driver
+            Review applications, check documents and keep Troski's user
             network trusted.
           </p>
+
+          <a
+              href="/"
+              className="mt-6 inline-flex items-center gap-2 text-white font-medium transition hover:gap-3"
+          >
+            Visit Troski
+            <span aria-hidden="true">→</span>
+          </a>
         </div>
 
         <p className="text-sm text-white/40">
@@ -60,7 +71,7 @@ const Login = () => {
       </div>
 
       {/* Form panel */}
-      <div className="flex items-center justify-center px-6 py-12">
+      <div className="flex items-center justify-center lg:w-[576px] px-6 py-12 ">
         <div className="w-full max-w-sm animate-fade-up motion-reduce:animate-none">
           <img
             src={logo}
@@ -69,10 +80,17 @@ const Login = () => {
             height={64}
             className="mb-10 invert lg:hidden"
           />
+          <img
+              src={logo}
+              alt="Troski"
+              width={96}
+              height={64}
+              className="brightness-0 mb-8 hidden lg:block"
+          />
 
-          <h1 className="text-3xl font-bold tracking-tight">Admin sign in</h1>
-          <p className="mt-2 text-sm text-ink/60">
-            Use your Troski admin account to continue.
+          <h1 className="text-3xl font-medium tracking-tight text-black">Sign in</h1>
+          <p className="mt-2 text-sm text-black/50">
+            Use your Troski admin account to continue
           </p>
 
           {notice && (

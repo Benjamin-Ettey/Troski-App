@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Sidebar from "../components/Sidebar";
-import useAuth from "../hooks/useAuth";
 
 const COLLAPSED_KEY = "troski_admin_sidebar_collapsed";
 
@@ -17,7 +16,6 @@ const getTitle = (pathname: string) =>
 
 const DashboardLayout = () => {
   const { pathname } = useLocation();
-  const { session, logout } = useAuth();
 
   // Mobile drawer: remember which page it was opened on, so it closes
   // by itself whenever the route changes.
@@ -44,7 +42,6 @@ const DashboardLayout = () => {
   };
 
   const title = getTitle(pathname);
-  const initial = (session?.admin.name ?? "A").charAt(0).toUpperCase();
 
   useEffect(() => {
     document.title = `${title} | Troski Admin`;
@@ -75,7 +72,7 @@ const DashboardLayout = () => {
   }, [isSidebarOpen]);
 
   return (
-    <div className="min-h-svh">
+    <div className="min-h-svh bg-white">
       <Sidebar
         isOpen={isSidebarOpen}
         isCollapsed={isCollapsed}
@@ -87,7 +84,7 @@ const DashboardLayout = () => {
           isCollapsed ? "lg:pl-[72px]" : "lg:pl-64"
         }`}
       >
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-ink/10 bg-white px-4 md:px-8">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-ink/10 bg-white px-4 md:px-8">
           <div className="flex items-center gap-3">
             {/* Phones and tablets: open the drawer */}
             <button
@@ -116,25 +113,7 @@ const DashboardLayout = () => {
             <h1 className="text-lg font-semibold">{title}</h1>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-sm font-bold text-ink">
-                {initial}
-              </span>
-              <span className="hidden text-sm font-medium md:block">
-                {session?.admin.name}
-              </span>
-            </div>
 
-            <button
-              onClick={logout}
-              aria-label="Sign out"
-              title="Sign out"
-              className="cursor-pointer rounded-lg p-2 text-ink/60 transition hover:bg-ink/5 hover:text-ink"
-            >
-              <LogOut size={18} />
-            </button>
-          </div>
         </header>
 
         <main

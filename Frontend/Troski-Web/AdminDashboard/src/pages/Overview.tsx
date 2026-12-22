@@ -21,17 +21,13 @@ interface StatCardProps {
   highlight?: boolean;
 }
 
-const StatCard = ({ label, value, icon: Icon, highlight }: StatCardProps) => (
+const StatCard = ({ label, value, icon: Icon,  }: StatCardProps) => (
   <div className="rounded-2xl border border-ink/10 bg-white p-5">
     <div className="flex items-center justify-between gap-2">
       <p className="text-sm font-medium text-ink/60">{label}</p>
-      <span
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-          highlight ? "bg-brand" : "bg-ink/5"
-        }`}
-      >
-        <Icon size={18} strokeWidth={1.75} />
-      </span>
+
+        <Icon size={32} strokeWidth={2}  />
+
     </div>
 
     {value === undefined ? (
