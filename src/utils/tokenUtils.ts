@@ -2,14 +2,22 @@ import jwt from "jsonwebtoken";
 import { Response } from "express";
 import { TokenUser } from "../types/user.types";
 
-export const createJWT = ({ payload }: { payload: object }): string => {
+export const createJWT = ({
+  payload,
+  expiresIn,
+}: {
+  payload: object;
+  expiresIn?: jwt.SignOptions["expiresIn"];
+}): string => {
   const jwtSecret = process.env.JWT_SECRET;
 
   if (!jwtSecret) {
     throw new Error("JWT_SECRET environment variable is not defined.");
   }
 
-  return jwt.sign(payload, jwtSecret);
+  return expiresIn
+    ? jwt.sign(payload, jwtSecret, { expiresIn })
+    : jwt.sign(payload, jwtSecret);
 };
 
 export const isTokenValid = (token: string) => {
@@ -33,10 +41,12 @@ export const attachCookiesToResponse = ({
 }): { accessToken: string; refreshToken: string } => {
   const accessTokenJWT = createJWT({
     payload: { user },
+    ...(user.role === "admin" && { expiresIn: "15m" }),
   });
 
   const refreshTokenJWT = createJWT({
     payload: { user, refreshToken },
+    ...(user.role === "admin" && { expiresIn: "30d" }),
   });
 
   const fifteenMinutes = 1000 * 60 * 15;

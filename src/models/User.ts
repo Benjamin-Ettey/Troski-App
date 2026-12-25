@@ -1,5 +1,11 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
+import { ADMIN_ROLES } from "../types/user.types";
+
+export const hashPassword = async (password: string): Promise<string> => {
+  const salt = await bcrypt.genSalt(10);
+  return bcrypt.hash(password, salt);
+};
 
 const UserSchema = new mongoose.Schema(
   {
@@ -43,8 +49,51 @@ const UserSchema = new mongoose.Schema(
     password: {
       type: String,
       required: function (): boolean {
+        return this.role === "admin" && this.accountStatus === "active";
+      },
+      select: false,
+    },
+
+    adminRole: {
+      type: String,
+      enum: ADMIN_ROLES,
+      required: function (): boolean {
         return this.role === "admin";
       },
+    },
+
+    invitationTokenHash: {
+      type: String,
+      select: false,
+    },
+
+    invitationExpiresAt: {
+      type: Date,
+      select: false,
+    },
+
+    invitationAcceptedAt: {
+      type: Date,
+    },
+
+    invitedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+
+    passwordResetTokenHash: {
+      type: String,
+      select: false,
+    },
+
+    passwordResetExpiresAt: {
+      type: Date,
+      select: false,
+    },
+
+    adminTokenVersion: {
+      type: Number,
+      default: 0,
       select: false,
     },
 
@@ -66,7 +115,7 @@ const UserSchema = new mongoose.Schema(
 
     accountStatus: {
       type: String,
-      enum: ["active", "suspended", "deactivated"],
+      enum: ["active", "pending", "suspended", "deactivated"],
       default: "active",
     },
 
@@ -120,16 +169,32 @@ UserSchema.index(
     partialFilterExpression: { adminId: { $exists: true, $type: "string" } },
   },
 );
+UserSchema.index(
+  { invitationTokenHash: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      invitationTokenHash: { $exists: true, $type: "string" },
+    },
+  },
+);
+UserSchema.index(
+  { passwordResetTokenHash: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      passwordResetTokenHash: { $exists: true, $type: "string" },
+    },
+  },
+);
 
 UserSchema.pre("save", async function () {
   if (this.isModified("pinHash") && this.pinHash) {
-    const salt = await bcrypt.genSalt(10);
-    this.pinHash = await bcrypt.hash(this.pinHash, salt);
+    this.pinHash = await hashPassword(this.pinHash);
   }
 
   if (this.isModified("password") && this.password) {
-    const salt = await bcrypt.genSalt(10);
-    this.password = await bcrypt.hash(this.password, salt);
+    this.password = await hashPassword(this.password);
   }
 });
 
@@ -137,6 +202,11 @@ UserSchema.methods.toJSON = function () {
   let obj = this.toObject();
   delete obj.pinHash;
   delete obj.password;
+  delete obj.invitationTokenHash;
+  delete obj.invitationExpiresAt;
+  delete obj.passwordResetTokenHash;
+  delete obj.passwordResetExpiresAt;
+  delete obj.adminTokenVersion;
   return obj;
 };
 

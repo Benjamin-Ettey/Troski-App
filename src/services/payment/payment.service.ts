@@ -5,7 +5,7 @@ import Booking from "../../models/Booking";
 import User from "../../models/User";
 import PaymentTransaction from "../../models/PaymentTransaction";
 import WebhookEvent from "../../models/WebhookEvent";
-import { ServiceResponse } from "../auth/local/auth.service";
+import { ServiceResponse } from "../../types/response.types";
 import { postTransaction } from "./ledger.service";
 import { driverWalletKey } from "./ledger.core";
 import { calculateRouteFare } from "../../matching/fare.service";
@@ -20,14 +20,14 @@ export const splitEarnings = (
   pickupZone: string,
   dropoffZone: string,
   distanceInKm: number,
-  seats: number
+  seats: number,
 ): { driverShare: number; platformShare: number } => {
   const fare = calculateRouteFare({
     pickupZone,
     dropoffZone,
     distanceInKm,
     zonesConfig,
-    seats
+    seats,
   });
   const driverRatio =
     fare.finalFare > 0 ? fare.driverPay / fare.finalFare : 0.9;
@@ -335,7 +335,7 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       booking.pickup?.zoneId as string,
       booking.destination?.zoneId as string,
       booking.distanceKm as number,
-      booking.seatsRequested as number
+      booking.seatsRequested as number,
     );
     const walletKey = driverWalletKey(String(booking.driver));
 
@@ -491,7 +491,7 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       booking.pickup?.zoneId as string,
       booking.destination?.zoneId as string,
       booking.distanceKm as number,
-      booking.seatsRequested as number
+      booking.seatsRequested as number,
     );
     const walletKey = driverWalletKey(String(booking.driver));
 

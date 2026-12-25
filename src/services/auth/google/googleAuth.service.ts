@@ -1,6 +1,6 @@
 import { OAuth2Client } from "google-auth-library";
 import { StatusCodes } from "http-status-codes";
-import { ServiceResponse } from "../local/auth.service";
+import { ServiceResponse } from "../../../types/response.types";
 import crypto from "crypto";
 import Token from "../../../models/Token";
 import User from "../../../models/User";

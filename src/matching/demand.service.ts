@@ -13,7 +13,7 @@ import DemandRequest from "../models/DemandRequest";
 import DemandCluster from "../models/DemandCluster";
 import DriverProfile from "../models/DriverProfile";
 import DriverRun from "../models/DriverRun";
-import { ServiceResponse } from "../services/auth/local/auth.service";
+import { ServiceResponse } from "../../src/types/response.types";
 import { mapsService } from "./maps.service";
 import { publish, demandChannel } from "../services/realtime/sse";
 import { toCell, formClusters, type DemandItem } from "./demand.core";

@@ -15,12 +15,15 @@ import {
  */
 const main = async (): Promise<void> => {
   if (!isPaystackConfigured()) {
-    console.error("PAYSTACK_SECRET_KEY is not set in .env — add your test key.");
-    process.exit(1);
+    throw new Error(
+      "PAYSTACK_SECRET_KEY is not set in .env — add your test key.",
+    );
   }
 
   const reference = `troski_check_${Date.now()}`;
-  console.log(`Initializing a GHS 1.00 test transaction (ref: ${reference})...\n`);
+  console.log(
+    `Initializing a GHS 1.00 test transaction (ref: ${reference})...\n`,
+  );
 
   const init = await paystackService.initializeTransaction({
     email: "test-rider@troski.app",
@@ -44,5 +47,5 @@ const main = async (): Promise<void> => {
 
 main().catch((e) => {
   console.error("\n✗ Paystack check failed:", e?.message || e);
-  process.exit(1);
+  throw e;
 });

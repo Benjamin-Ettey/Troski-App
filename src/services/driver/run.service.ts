@@ -3,7 +3,7 @@ import { Types } from "mongoose";
 import DriverProfile from "../../models/DriverProfile";
 import Vehicle from "../../models/Vehicle";
 import DriverRun from "../../models/DriverRun";
-import { ServiceResponse } from "../auth/local/auth.service";
+import { ServiceResponse } from "../../types/response.types";
 import { mapsService } from "../../matching/maps.service";
 import { broadcastRunLocation } from "../../booking/tracking.service";
 import { resolveRunBookings } from "../../booking/lifecycle.service";

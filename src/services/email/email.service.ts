@@ -1,4 +1,13 @@
 import { sendEmail } from "./email.config";
+import { AdminRoleType } from "../../types/user.types";
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 
 export const sendOtpEmail = async (
   email: string,
@@ -72,5 +81,59 @@ export const sendVehicleStatusEmail = async (
       ${status === "rejected" ? `<p><strong>Reason:</strong> ${reason}</p><p>Please review your documents and submit again.</p>` : "<p>Your vehicle is now cleared for trips.</p>"}
     </div>
   `;
+  return sendEmail({ to: email, subject, html });
+};
+
+export const sendAdminInvitationEmail = async (
+  email: string,
+  name: string,
+  adminId: string,
+  adminRole: AdminRoleType,
+  invitationUrl: string,
+  expiresInHours: number = 24,
+) => {
+  const safeName = escapeHtml(name);
+  const safeAdminId = escapeHtml(adminId);
+  const safeAdminRole = escapeHtml(adminRole);
+  const safeInvitationUrl = escapeHtml(invitationUrl);
+
+  const subject = "You're Invited as a Troski Administrator";
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+      <h2>Hello ${safeName},</h2>
+      <p>You have been invited to join the Troski admin platform.</p>
+      <p><strong>Admin ID:</strong> ${safeAdminId}</p>
+      <p><strong>Assigned Role:</strong> ${safeAdminRole}</p>
+      <p>Please click the link below to set your password and activate your account:</p>
+      <p><a href="${safeInvitationUrl}">${safeInvitationUrl}</a></p>
+      <p>This invitation link will expire in ${expiresInHours} hours and can only be used once.</p>
+      <p>If you did not expect this invitation, you can safely ignore this email.</p>
+    </div>
+  `;
+
+  return sendEmail({ to: email, subject, html });
+};
+
+export const sendAdminPasswordResetEmail = async (
+  email: string,
+  name: string,
+  resetUrl: string,
+  expiresInMinutes: number = 30,
+) => {
+  const safeName = escapeHtml(name);
+  const safeResetUrl = escapeHtml(resetUrl);
+
+  const subject = "Reset Your Troski Admin Password";
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+      <h2>Hello ${safeName},</h2>
+      <p>We received a request to reset the password for your Troski administrator account.</p>
+      <p>Click the link below to choose a new password:</p>
+      <p><a href="${safeResetUrl}">${safeResetUrl}</a></p>
+      <p>This reset link will expire in ${expiresInMinutes} minutes and can only be used once.</p>
+      <p>If you did not request a password reset, please ignore this email and your password will remain unchanged.</p>
+    </div>
+  `;
+
   return sendEmail({ to: email, subject, html });
 };

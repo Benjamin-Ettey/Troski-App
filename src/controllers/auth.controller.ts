@@ -1,15 +1,19 @@
 import { Request, Response } from "express";
 import { attachCookiesToResponse } from "../utils/tokenUtils";
 import { StatusCodes } from "http-status-codes";
-import * as authService from "../services/auth/local/auth.service";
 import { googleAuthService } from "../services/auth/google/googleAuth.service";
+import * as authService from "../services/auth/local/auth.service";
+import * as otpService from "../services/auth/local/otp.service";
+import * as passengerAuthService from "../services/auth/local/passenger/passengerAuth.service";
+import * as driverAuthService from "../services/auth/local/driver/driverAuth.service";
+import * as adminAuthService from "../services/auth/local/admin/adminAuth.service";
 
 export const requestSmsOtp = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   const { phoneNumber } = req.body;
-  const result = await authService.requestOtpService(
+  const result = await otpService.requestOtpService(
     phoneNumber,
     "sms",
     "signup",
@@ -22,7 +26,7 @@ export const requestEmailOtp = async (
   res: Response,
 ): Promise<void> => {
   const { email, name } = req.body;
-  const result = await authService.requestOtpService(
+  const result = await otpService.requestOtpService(
     email,
     "email",
     "signup",
@@ -35,7 +39,7 @@ export const registerPassenger = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const result = await authService.registerPassengerService(
+  const result = await passengerAuthService.registerPassengerService(
     req.body,
     req.ip || "",
     req.headers["user-agent"],
@@ -58,7 +62,7 @@ export const registerDriver = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const result = await authService.registerDriverService(
+  const result = await driverAuthService.registerDriverService(
     req.body,
     req.ip || "",
     req.headers["user-agent"],
@@ -123,11 +127,58 @@ export const loginDriver = async (
   });
 };
 
+export const clearAuthCookies = (res: Response): void => {
+  const cookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: (process.env.NODE_ENV === "production" ? "none" : "lax") as
+      | "none"
+      | "lax",
+    expires: new Date(0),
+  };
+  res.cookie("accessToken", "logout", cookieOptions);
+  res.cookie("refreshToken", "logout", cookieOptions);
+};
+
 export const registerAdmin = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const result = await authService.registerAdminService(
+  if (!req.user) {
+    res
+      .status(StatusCodes.UNAUTHORIZED)
+      .json({ message: "Authentication required" });
+    return;
+  }
+
+  const result = await adminAuthService.registerAdminService(
+    req.body,
+    req.user._id.toString(),
+  );
+
+  res.status(result.status).json({
+    message: result.message,
+    data: result.data,
+  });
+};
+
+export const acceptAdminInvitation = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const result = await adminAuthService.acceptAdminInvitationService(req.body);
+
+  res.status(result.status).json({
+    message: result.message,
+    data: result.data,
+  });
+};
+
+export const loginAdmin = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const result = await adminAuthService.loginAdminService(
     req.body,
     req.ip || "",
     req.headers["user-agent"],
@@ -146,26 +197,29 @@ export const registerAdmin = async (
   });
 };
 
-export const loginAdmin = async (
+export const forgotAdminPassword = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const result = await authService.loginAdminService(
-    req.body,
-    req.ip || "",
-    req.headers["user-agent"],
-  );
-  let tokens;
-  if (result.cookieData) {
-    tokens = attachCookiesToResponse({ res, ...result.cookieData });
-  }
+  const result = await adminAuthService.forgotAdminPasswordService(req.body);
+
   res.status(result.status).json({
     message: result.message,
-    data: result.data,
-    ...(tokens && {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    }),
+  });
+};
+
+export const resetAdminPassword = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const result = await adminAuthService.resetAdminPasswordService(req.body);
+
+  if (result.status === StatusCodes.OK) {
+    clearAuthCookies(res);
+  }
+
+  res.status(result.status).json({
+    message: result.message,
   });
 };
 
@@ -201,15 +255,7 @@ export const logoutUser = async (
   }
 
   // Clear cookies by setting immediate expiration
-  res.cookie("accessToken", "logout", {
-    httpOnly: true,
-    expires: new Date(Date.now()),
-  });
-
-  res.cookie("refreshToken", "logout", {
-    httpOnly: true,
-    expires: new Date(Date.now()),
-  });
+  clearAuthCookies(res);
 
   res.status(StatusCodes.OK).json({ message: "Logged out successfully" });
 };
@@ -219,7 +265,7 @@ export const requestForgotPinSmsOtp = async (
   res: Response,
 ): Promise<void> => {
   const { phoneNumber } = req.body;
-  const result = await authService.requestOtpService(
+  const result = await otpService.requestOtpService(
     phoneNumber,
     "sms",
     "forgot-pin" as any,
@@ -232,7 +278,7 @@ export const requestForgotPinEmailOtp = async (
   res: Response,
 ): Promise<void> => {
   const { email, name } = req.body;
-  const result = await authService.requestOtpService(
+  const result = await otpService.requestOtpService(
     email,
     "email",
     "forgot-pin",
@@ -295,7 +341,6 @@ export const refreshUserToken = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  // Mobile sends in body, fallback to web cookie if someone hits this endpoint
   const refreshTokenStr =
     req.body.refreshToken || req.signedCookies?.refreshToken;
 
@@ -317,14 +362,12 @@ export const refreshUserToken = async (
     return;
   }
 
-  // Creates new JWTs and sets cookies (for web fallback)
   const tokens = attachCookiesToResponse({
     res,
     user: result.cookieData.user,
     refreshToken: result.cookieData.refreshToken,
   });
 
-  // Return new JSON tokens for mobile
   res.status(StatusCodes.OK).json({
     message: "Token refreshed successfully",
     accessToken: tokens.accessToken,

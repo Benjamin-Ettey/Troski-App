@@ -1,12 +1,65 @@
 import Token from "../models/Token";
+import User from "../models/User";
 import { isTokenValid, attachCookiesToResponse } from "../utils/tokenUtils";
 import { StatusCodes } from "http-status-codes";
 import { Request, Response, NextFunction } from "express";
-import { TokenUser } from "../types/user.types";
+import { TokenUser, RoleType, AdminRoleType } from "../types/user.types";
 
 type AuthPayload = {
   user: TokenUser;
   refreshToken?: string;
+};
+
+const verifyActiveAdmin = async (
+  tokenUser: TokenUser,
+): Promise<
+  | { ok: true; user: TokenUser }
+  | { ok: false; status: number; msg: string }
+> => {
+  const admin = await User.findById(tokenUser._id).select(
+    "name role adminRole adminId accountStatus +adminTokenVersion",
+  );
+
+  if (!admin || admin.role !== "admin") {
+    return {
+      ok: false,
+      status: StatusCodes.UNAUTHORIZED,
+      msg: "Authentication Invalid",
+    };
+  }
+
+  if (admin.accountStatus !== "active") {
+    const msg =
+      admin.accountStatus === "deactivated"
+        ? "Account has been deactivated"
+        : admin.accountStatus === "suspended"
+          ? "Account is suspended"
+          : "Account is not active";
+    return { ok: false, status: StatusCodes.FORBIDDEN, msg };
+  }
+
+  if (
+    (tokenUser.adminTokenVersion ?? -1) !== (admin.adminTokenVersion ?? 0)
+  ) {
+    return {
+      ok: false,
+      status: StatusCodes.UNAUTHORIZED,
+      msg: "Authentication Invalid",
+    };
+  }
+
+  return {
+    ok: true,
+    user: {
+      _id: admin._id,
+      name: admin.name,
+      role: admin.role as RoleType,
+      accountStatus: admin.accountStatus,
+      adminRole: admin.adminRole as AdminRoleType,
+      adminId: admin.adminId ?? undefined,
+      adminTokenVersion: admin.adminTokenVersion ?? 0,
+    },
+  };
 };
 
 export const authenticateUser = async (
@@ -25,6 +78,27 @@ export const authenticateUser = async (
   try {
     if (accessToken) {
       const payload = isTokenValid(accessToken) as AuthPayload;
+
+      if (payload.user.role === "admin") {
+        const verified = await verifyActiveAdmin(payload.user);
+        if (!verified.ok) {
+          res.status(verified.status).json({ msg: verified.msg });
+          return;
+        }
+        const activeSession = await Token.exists({
+          user: verified.user._id,
+          isValid: true,
+        });
+        if (!activeSession) {
+          res
+            .status(StatusCodes.UNAUTHORIZED)
+            .json({ msg: "Authentication Invalid" });
+          return;
+        }
+        req.user = verified.user;
+        return next();
+      }
+
       req.user = payload.user;
       return next();
     }
@@ -51,13 +125,23 @@ export const authenticateUser = async (
       return;
     }
 
+    let resolvedUser = payload.user;
+    if (payload.user.role === "admin") {
+      const verified = await verifyActiveAdmin(payload.user);
+      if (!verified.ok) {
+        res.status(verified.status).json({ msg: verified.msg });
+        return;
+      }
+      resolvedUser = verified.user;
+    }
+
     attachCookiesToResponse({
       res,
-      user: payload.user,
+      user: resolvedUser,
       refreshToken: existingToken.refreshToken,
     });
 
-    req.user = payload.user;
+    req.user = resolvedUser;
     next();
   } catch (error) {
     res
@@ -74,6 +158,26 @@ export const authorizeRoles = (...roles: string[]) => {
       });
       return;
     }
+    next();
+  };
+};
+
+export const authorizeAdminRoles = (...adminRoles: AdminRoleType[]) => {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.user || req.user.role !== "admin") {
+      res.status(StatusCodes.FORBIDDEN).json({
+        msg: "Unauthorized to access this route",
+      });
+      return;
+    }
+
+    if (!req.user.adminRole || !adminRoles.includes(req.user.adminRole)) {
+      res.status(StatusCodes.FORBIDDEN).json({
+        msg: "Insufficient administrator permissions to access this route",
+      });
+      return;
+    }
+
     next();
   };
 };
