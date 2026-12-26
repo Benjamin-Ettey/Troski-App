@@ -1,7 +1,7 @@
 import { ServiceResponse } from "../../../../types/response.types";
 import User from "../../../../models/User";
 import { StatusCodes } from "http-status-codes";
-import { verifyOtpInternal } from "../../../../utils/otpUtils";
+import { verifyOtpInternal } from "../../../../utils/otp.utils";
 import { RoleType, TokenUser } from "../../../../types/user.types";
 import crypto from "crypto";
 import Token from "../../../../models/Token";

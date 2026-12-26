@@ -3,7 +3,7 @@ import { ServiceResponse } from "../../../../types/response.types";
 import User from "../../../../models/User";
 import DriverProfile from "../../../../models/DriverProfile";
 import { StatusCodes } from "http-status-codes";
-import { verifyOtpInternal } from "../../../../utils/otpUtils";
+import { verifyOtpInternal } from "../../../../utils/otp.utils";
 import { RoleType, TokenUser } from "../../../../types/user.types";
 import crypto from "crypto";
 import Token from "../../../../models/Token";

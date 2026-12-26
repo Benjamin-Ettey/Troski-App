@@ -61,6 +61,15 @@ const VehicleSchema = new mongoose.Schema(
     rejectionReason: {
       type: String,
     },
+
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+
+    reviewedAt: {
+      type: Date,
+    },
   },
   { timestamps: true },
 );

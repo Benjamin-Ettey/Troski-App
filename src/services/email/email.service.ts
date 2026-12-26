@@ -48,6 +48,7 @@ export const sendKycStatusEmail = async (
   name: string,
   status: "approved" | "rejected",
   reason?: string,
+  relatedUser?: string,
 ) => {
   const subject =
     status === "approved"
@@ -60,7 +61,17 @@ export const sendKycStatusEmail = async (
       ${status === "rejected" ? `<p><strong>Reason:</strong> ${reason}</p><p>Please log in to the Troski Driver app to update your details.</p>` : "<p>You are one step closer to hitting the road!</p>"}
     </div>
   `;
-  return sendEmail({ to: email, subject, html });
+  return sendEmail({
+    to: email,
+    subject,
+    html,
+    meta: {
+      messageType: `kyc_${status}`,
+      audience: "driver",
+      category: "operations",
+      relatedUser,
+    },
+  });
 };
 
 export const sendVehicleStatusEmail = async (
@@ -69,6 +80,7 @@ export const sendVehicleStatusEmail = async (
   plateNumber: string,
   status: "approved" | "rejected",
   reason?: string,
+  relatedUser?: string,
 ) => {
   const subject =
     status === "approved"
@@ -81,7 +93,17 @@ export const sendVehicleStatusEmail = async (
       ${status === "rejected" ? `<p><strong>Reason:</strong> ${reason}</p><p>Please review your documents and submit again.</p>` : "<p>Your vehicle is now cleared for trips.</p>"}
     </div>
   `;
-  return sendEmail({ to: email, subject, html });
+  return sendEmail({
+    to: email,
+    subject,
+    html,
+    meta: {
+      messageType: `vehicle_${status}`,
+      audience: "driver",
+      category: "operations",
+      relatedUser,
+    },
+  });
 };
 
 export const sendAdminInvitationEmail = async (
@@ -91,6 +113,7 @@ export const sendAdminInvitationEmail = async (
   adminRole: AdminRoleType,
   invitationUrl: string,
   expiresInHours: number = 24,
+  relatedUser?: string,
 ) => {
   const safeName = escapeHtml(name);
   const safeAdminId = escapeHtml(adminId);
@@ -111,7 +134,17 @@ export const sendAdminInvitationEmail = async (
     </div>
   `;
 
-  return sendEmail({ to: email, subject, html });
+  return sendEmail({
+    to: email,
+    subject,
+    html,
+    meta: {
+      messageType: "admin_invitation",
+      audience: "admin",
+      category: "administrators",
+      relatedUser,
+    },
+  });
 };
 
 export const sendAdminPasswordResetEmail = async (
@@ -119,6 +152,7 @@ export const sendAdminPasswordResetEmail = async (
   name: string,
   resetUrl: string,
   expiresInMinutes: number = 30,
+  relatedUser?: string,
 ) => {
   const safeName = escapeHtml(name);
   const safeResetUrl = escapeHtml(resetUrl);
@@ -135,5 +169,15 @@ export const sendAdminPasswordResetEmail = async (
     </div>
   `;
 
-  return sendEmail({ to: email, subject, html });
+  return sendEmail({
+    to: email,
+    subject,
+    html,
+    meta: {
+      messageType: "admin_password_reset",
+      audience: "admin",
+      category: "administrators",
+      relatedUser,
+    },
+  });
 };

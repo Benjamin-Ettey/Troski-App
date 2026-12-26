@@ -25,9 +25,6 @@ export const requireApprovedDriver = async (
       return;
     }
 
-    // A driver is only dispatchable with an approved vehicle. Profile approval
-    // and vehicle approval are granted separately, so enforce both here — the
-    // single gate in front of going online and accepting rides.
     const vehicle = await Vehicle.findOne({
       driver: profile._id,
       vehicleStatus: "approved",

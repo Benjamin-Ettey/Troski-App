@@ -15,7 +15,7 @@ import {
   generateAdminId,
 } from "../services/auth/local/admin/adminAuth.service";
 import { bootstrapSuperAdmin } from "../../scripts/bootstrap-super-admin";
-import { createJWT } from "../utils/tokenUtils";
+import { createJWT } from "../utils/token.utils";
 
 const TEST_DB_NAME = "troski_test";
 

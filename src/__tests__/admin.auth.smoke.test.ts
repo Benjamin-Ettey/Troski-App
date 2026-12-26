@@ -1,7 +1,7 @@
 import request from "supertest";
 import mongoose from "mongoose";
 import app from "../app";
-import { createJWT } from "../utils/tokenUtils";
+import { createJWT } from "../utils/token.utils";
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret-key";
 

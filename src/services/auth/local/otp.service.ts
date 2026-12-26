@@ -4,7 +4,7 @@ import { OtpPurpose } from "../../../types/user.types";
 import { StatusCodes } from "http-status-codes";
 import { sendOtpEmail } from "../../email/email.service";
 import { sendOtpSms } from "../../sms/sms.service";
-import { generateOtp, hashOtp } from "../../../utils/otpUtils";
+import { generateOtp, hashOtp } from "../../../utils/otp.utils";
 
 export const requestOtpService = async (
   identifier: string,

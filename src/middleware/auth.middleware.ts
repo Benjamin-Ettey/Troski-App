@@ -1,9 +1,10 @@
 import Token from "../models/Token";
 import User from "../models/User";
-import { isTokenValid, attachCookiesToResponse } from "../utils/tokenUtils";
+import { isTokenValid, attachCookiesToResponse } from "../utils/token.utils";
 import { StatusCodes } from "http-status-codes";
 import { Request, Response, NextFunction } from "express";
 import { TokenUser, RoleType, AdminRoleType } from "../types/user.types";
+import { AdminPermission, ROLE_PERMISSIONS } from "../types/admin.types";
 
 type AuthPayload = {
   user: TokenUser;
@@ -13,8 +14,7 @@ type AuthPayload = {
 const verifyActiveAdmin = async (
   tokenUser: TokenUser,
 ): Promise<
-  | { ok: true; user: TokenUser }
-  | { ok: false; status: number; msg: string }
+  { ok: true; user: TokenUser } | { ok: false; status: number; msg: string }
 > => {
   const admin = await User.findById(tokenUser._id).select(
     "name role adminRole adminId accountStatus +adminTokenVersion",
@@ -38,9 +38,7 @@ const verifyActiveAdmin = async (
     return { ok: false, status: StatusCodes.FORBIDDEN, msg };
   }
 
-  if (
-    (tokenUser.adminTokenVersion ?? -1) !== (admin.adminTokenVersion ?? 0)
-  ) {
+  if ((tokenUser.adminTokenVersion ?? -1) !== (admin.adminTokenVersion ?? 0)) {
     return {
       ok: false,
       status: StatusCodes.UNAUTHORIZED,
@@ -172,6 +170,38 @@ export const authorizeAdminRoles = (...adminRoles: AdminRoleType[]) => {
     }
 
     if (!req.user.adminRole || !adminRoles.includes(req.user.adminRole)) {
+      res.status(StatusCodes.FORBIDDEN).json({
+        msg: "Insufficient administrator permissions to access this route",
+      });
+      return;
+    }
+
+    next();
+  };
+};
+
+export const hasAdminPermission = (
+  adminRole: AdminRoleType | undefined,
+  permission: AdminPermission,
+): boolean => {
+  if (!adminRole) return false;
+  return ROLE_PERMISSIONS[adminRole].includes(permission);
+};
+
+export const requireAdminPermission = (...permissions: AdminPermission[]) => {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.user || req.user.role !== "admin" || !req.user.adminRole) {
+      res.status(StatusCodes.FORBIDDEN).json({
+        msg: "Unauthorized to access this route",
+      });
+      return;
+    }
+
+    const allowed = permissions.every((permission) =>
+      hasAdminPermission(req.user!.adminRole, permission),
+    );
+
+    if (!allowed) {
       res.status(StatusCodes.FORBIDDEN).json({
         msg: "Insufficient administrator permissions to access this route",
       });

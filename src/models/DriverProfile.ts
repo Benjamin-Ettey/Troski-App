@@ -67,6 +67,15 @@ const DriverProfileSchema = new mongoose.Schema(
       type: String,
     },
 
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+
+    reviewedAt: {
+      type: Date,
+    },
+
     isOnline: {
       type: Boolean,
       default: false,

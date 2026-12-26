@@ -1,11 +1,13 @@
+import mongoose from "mongoose";
 import { StatusCodes } from "http-status-codes";
-import {
-  sendKycStatusEmail,
-  sendVehicleStatusEmail,
-} from "../email/email.service";
 import DriverProfile from "../../models/DriverProfile";
+import User from "../../models/User";
+import Token from "../../models/Token";
 import Vehicle from "../../models/Vehicle";
+import { AdminActor } from "../../types/admin.types";
 import { ServiceResponse } from "../../types/response.types";
+import { isValidObjectId } from "../../utils/admin.utils";
+import { recordAuditLog } from "./audit.service";
 
 type ListQuery = { status?: string; page?: number; limit?: number };
 
@@ -115,75 +117,154 @@ export const getDriverDetailService = async (
   };
 };
 
-export const updateDriverStatusService = async (
-  driverId: string | string[],
-  status: "approved" | "rejected" | "suspended",
-  reason?: string,
+export const updateUserAccountStatusService = async (
+  actor: AdminActor,
+  id: string,
+  payload: {
+    accountStatus: "active" | "suspended" | "deactivated";
+    reason?: string;
+  },
 ): Promise<ServiceResponse> => {
-  const profile = await DriverProfile.findById(driverId).populate(
-    "user",
-    "name email",
-  );
-  if (!profile)
+  if (!isValidObjectId(id)) {
     return {
-      status: StatusCodes.NOT_FOUND,
-      message: "Driver profile not found",
+      status: StatusCodes.BAD_REQUEST,
+      message: "Invalid user ID",
     };
-
-  profile.verificationStatus = status;
-  profile.rejectionReason =
-    status === "rejected" || status === "suspended" ? reason : undefined;
-  await profile.save();
-
-  const user = profile.user as any;
-  if (user && user.email) {
-    await sendKycStatusEmail(
-      user.email,
-      user.name,
-      status as "approved" | "rejected",
-      reason,
-    );
   }
 
-  return {
-    status: StatusCodes.OK,
-    message: `Driver status updated to ${status}`,
-    data: profile,
-  };
-};
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
 
-export const updateVehicleStatusService = async (
-  vehicleId: string | string[],
-  status: "approved" | "rejected",
-  reason?: string,
-): Promise<ServiceResponse> => {
-  const vehicle = await Vehicle.findById(vehicleId).populate({
-    path: "driver",
-    populate: { path: "user", select: "name email" },
-  });
-  if (!vehicle)
-    return { status: StatusCodes.NOT_FOUND, message: "Vehicle not found" };
+    const target = await User.findById(id)
+      .select(
+        "name email role adminId adminRole accountStatus phoneNumber profileImage",
+      )
+      .session(session);
 
-  vehicle.vehicleStatus = status;
-  vehicle.rejectionReason = status === "rejected" ? reason : undefined;
-  await vehicle.save();
+    if (!target) {
+      await session.abortTransaction();
+      return {
+        status: StatusCodes.NOT_FOUND,
+        message: "User not found",
+      };
+    }
 
-  const driver = vehicle.driver as any;
-  const user = driver?.user;
+    const isAdministrator = target.role === "admin";
+    if (isAdministrator && String(actor._id) === id) {
+      await session.abortTransaction();
+      return {
+        status: StatusCodes.FORBIDDEN,
+        message: "Administrators cannot change their own account status",
+      };
+    }
 
-  if (user && user.email) {
-    await sendVehicleStatusEmail(
-      user.email,
-      user.name,
-      vehicle.plateNumber,
-      status,
-      reason,
-    );
+    if (
+      isAdministrator &&
+      target.accountStatus === "pending" &&
+      payload.accountStatus === "active"
+    ) {
+      await session.abortTransaction();
+      return {
+        status: StatusCodes.BAD_REQUEST,
+        message:
+          "Pending administrators must accept their invitation to activate their account",
+      };
+    }
+
+    if (target.accountStatus === payload.accountStatus) {
+      await session.abortTransaction();
+      return {
+        status: StatusCodes.BAD_REQUEST,
+        message: `${isAdministrator ? "Administrator" : "User"} account is already '${payload.accountStatus}'`,
+      };
+    }
+
+    if (
+      isAdministrator &&
+      target.adminRole === "SUPER_ADMIN" &&
+      target.accountStatus === "active" &&
+      payload.accountStatus !== "active"
+    ) {
+      const remainingSuperAdmins = await User.countDocuments({
+        role: "admin",
+        adminRole: "SUPER_ADMIN",
+        accountStatus: "active",
+        _id: { $ne: target._id },
+      }).session(session);
+
+      if (remainingSuperAdmins === 0) {
+        await session.abortTransaction();
+        return {
+          status: StatusCodes.CONFLICT,
+          message: `Cannot change status of the last active Super Admin to '${payload.accountStatus}'`,
+        };
+      }
+    }
+
+    const previousStatus = target.accountStatus;
+    const isRevokingAccess = payload.accountStatus !== "active";
+    const updateDoc: Record<string, unknown> = {
+      $set: { accountStatus: payload.accountStatus },
+    };
+    if (isAdministrator && isRevokingAccess) {
+      updateDoc.$inc = { adminTokenVersion: 1 };
+    }
+
+    const updated = await User.findOneAndUpdate(
+      {
+        _id: target._id,
+        accountStatus: previousStatus,
+      },
+      updateDoc,
+      { returnDocument: "after", session },
+    )
+      .select(
+        "name email role adminId adminRole accountStatus phoneNumber profileImage",
+      )
+      .lean();
+
+    if (!updated) {
+      await session.abortTransaction();
+      return {
+        status: StatusCodes.CONFLICT,
+        message: "User account status changed concurrently; please try again",
+      };
+    }
+
+    if (isRevokingAccess) {
+      await Token.deleteMany({ user: target._id }).session(session);
+    }
+
+    await recordAuditLog({
+      actor,
+      action: isAdministrator
+        ? "administrator.status.updated"
+        : "user.status.updated",
+      category: isAdministrator ? "administrators" : "operations",
+      targetType: isAdministrator ? "administrator" : "user",
+      targetId: String(target._id),
+      reason: payload.reason,
+      before: { accountStatus: previousStatus },
+      after: { accountStatus: payload.accountStatus },
+      session,
+    });
+
+    await session.commitTransaction();
+
+    return {
+      status: StatusCodes.OK,
+      message: `${isAdministrator ? "Administrator" : "User"} account status updated to ${payload.accountStatus}`,
+      data: isAdministrator
+        ? { administrator: updated }
+        : { user: updated },
+    };
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+    throw error;
+  } finally {
+    await session.endSession();
   }
-
-  return {
-    status: StatusCodes.OK,
-    message: `Vehicle status updated to ${status}`,
-    data: vehicle,
-  };
 };

@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { StatusCodes } from "http-status-codes";
 import User from "../../../models/User";
 import Token from "../../../models/Token";
-import { isTokenValid } from "../../../utils/tokenUtils";
+import { isTokenValid } from "../../../utils/token.utils";
 import {
   TokenUser,
   RoleType,
@@ -11,7 +11,7 @@ import {
   OtpPurpose,
 } from "../../../types/user.types";
 import { ServiceResponse } from "../../../types/response.types";
-import { verifyOtpInternal } from "../../../utils/otpUtils";
+import { verifyOtpInternal } from "../../../utils/otp.utils";
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_TIME = 15 * 60 * 1000;

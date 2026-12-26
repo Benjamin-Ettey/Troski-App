@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { attachCookiesToResponse } from "../utils/tokenUtils";
+import { attachCookiesToResponse } from "../utils/token.utils";
 import { StatusCodes } from "http-status-codes";
 import { googleAuthService } from "../services/auth/google/googleAuth.service";
 import * as authService from "../services/auth/local/auth.service";
