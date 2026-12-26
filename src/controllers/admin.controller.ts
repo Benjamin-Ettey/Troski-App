@@ -18,7 +18,6 @@ import {
   listAuditLogsQuerySchema,
   listMessageLogsQuerySchema,
   listAdministratorsQuerySchema,
-  updateUserAccountStatusSchema,
 } from "../validators/admin.validator";
 
 const getAdminActor = (req: Request): AdminActor => {
