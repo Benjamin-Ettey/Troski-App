@@ -74,9 +74,9 @@ describe("Booking Phase 3 — run lifecycle", () => {
     driverUserId = d.userId;
   });
 
-  it("starts a run, goes online, defaults seats to capacity", async () => {
+  it("starts a run, goes online, records the driver's vacant seats", async () => {
     const res = await startRunService(driverUserId, {
-      fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5,
+      fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5, availableSeats: 4,
     });
     expect(res.status).toBe(StatusCodes.CREATED);
     expect(res.data.run.availableSeats).toBe(4);
@@ -88,15 +88,15 @@ describe("Booking Phase 3 — run lifecycle", () => {
   });
 
   it("rejects a second active run", async () => {
-    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5 });
+    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5, availableSeats: 4 });
     const res = await startRunService(driverUserId, {
-      fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5,
+      fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5, availableSeats: 4,
     });
     expect(res.status).toBe(StatusCodes.CONFLICT);
   });
 
   it("updates seats by delta and clamps to [0, capacity]", async () => {
-    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5 });
+    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5, availableSeats: 4 });
 
     let res = await updateSeatsService(driverUserId, { delta: -1 });
     expect(res.data.availableSeats).toBe(3);
@@ -109,7 +109,7 @@ describe("Booking Phase 3 — run lifecycle", () => {
   });
 
   it("updates live location", async () => {
-    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5 });
+    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5, availableSeats: 4 });
     const res = await updateLocationService(driverUserId, {
       latitude: 5.56,
       longitude: -0.2,
@@ -119,7 +119,7 @@ describe("Booking Phase 3 — run lifecycle", () => {
   });
 
   it("ends a run and goes offline", async () => {
-    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5 });
+    await startRunService(driverUserId, { fromLat: 6.8, fromLng: -2.52, toLat: 6.75, toLng: -2.5, availableSeats: 4 });
     const ended = await endRunService(driverUserId);
     expect(ended.status).toBe(StatusCodes.OK);
 

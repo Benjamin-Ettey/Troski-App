@@ -55,7 +55,7 @@ export const startRunService = async (
     fromLng: number;
     toLat: number;
     toLng: number;
-    availableSeats?: number;
+    availableSeats: number;
   },
 ): Promise<ServiceResponse> => {
   const profile = await DriverProfile.findOne({ user: driverUserId });
@@ -111,10 +111,8 @@ export const startRunService = async (
     vehicleStatus: "approved",
   });
   const capacity = (vehicle?.vehicleCapacity as number) ?? 1;
-  const availableSeats =
-    payload.availableSeats != null
-      ? clampSeats(payload.availableSeats, capacity)
-      : capacity;
+  // The driver tells us the vacant seats; never allow more than the vehicle holds.
+  const availableSeats = clampSeats(payload.availableSeats, capacity);
 
   let routePolyline: string | null = null;
   let routeDistanceKm: number | null = null;

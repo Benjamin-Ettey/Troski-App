@@ -37,7 +37,7 @@ const STATUS_TIMESTAMP: Record<string, string> = {
 
 export const canAccessRideDetails = (booking: any): boolean => {
   return (
-    booking.paymentMethod === "cash" || booking.paymentStatus === "escrow_held"
+    booking.paymentMethod === "momo" || booking.paymentStatus === "escrow_held"
   );
 };
 

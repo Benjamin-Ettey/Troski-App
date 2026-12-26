@@ -140,7 +140,6 @@ export const matchRideService = async (
     destLat: number;
     destLng: number;
     seats: number;
-    paymentMethod: "cash" | "momo";
   },
 ): Promise<ServiceResponse> => {
   if (
@@ -259,7 +258,7 @@ export const matchRideService = async (
     etaMinutes: chosen.vanEta,
     walkMinutes: chosen.walkEta,
     waitMinutes: chosen.waitMin,
-    paymentMethod: payload.paymentMethod,
+    paymentMethod: "momo",
     status: "requested",
   });
 
@@ -270,7 +269,9 @@ export const matchRideService = async (
     waitMinutes: chosen.waitMin,
   });
 
-  const isLocked = payload.paymentMethod === "momo";
+  // Every booking is momo (prepaid via escrow), so driver details stay hidden
+  // until payment clears.
+  const isLocked = true;
   const responseBooking = booking.toObject();
   let responsePickupPoint: Partial<Coord> | null = { ...chosen.pickup };
 

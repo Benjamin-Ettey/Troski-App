@@ -21,13 +21,12 @@ export const matchRideSchema = z
   .object({
     pickupLat: z.coerce.number().min(-90).max(90),
     pickupLng: z.coerce.number().min(-180).max(180),
-    // Destination: coordinates (dropped pin) OR a town name.
-    destLat: z.coerce.number().min(-90).max(90).optional(),
-    destLng: z.coerce.number().min(-180).max(180).optional(),
+    // Destination is required — the dropped-pin coordinates the passenger is heading to.
+    destLat: z.coerce.number().min(-90).max(90),
+    destLng: z.coerce.number().min(-180).max(180),
+    // Seats is optional — if the passenger doesn't say, we assume just them (1).
     seats: z.coerce.number().int().min(1).max(6).default(1),
-    paymentMethod: z.enum(["cash", "momo"], {
-      error: "Payment method must be either 'cash' or 'momo'",
-    }),
+    // All bookings are mobile-money (momo) now — there's no cash option.
   });
 
 export const updateBookingStatusSchema = z.object({

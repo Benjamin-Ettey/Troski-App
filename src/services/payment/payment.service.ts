@@ -83,12 +83,6 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       };
     }
 
-    if (booking.paymentMethod === "cash") {
-      return {
-        status: StatusCodes.BAD_REQUEST,
-        message: "Cannot initialize digital payment for a cash booking",
-      };
-    }
 
     const amount = booking.fareEstimate as number;
     if (!amount || amount <= 0)

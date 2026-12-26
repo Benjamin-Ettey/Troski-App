@@ -59,7 +59,6 @@ const matchReq = (over: Record<string, any> = {}) => ({
   destLat: DEST.latitude,
   destLng: DEST.longitude,
   seats: 1,
-  paymentMethod: "momo" as const,
   ...over,
 });
 
@@ -140,7 +139,6 @@ describe("Booking Phase 4 — route-corridor matching (with a polyline)", () => 
       destLat: DEST_AHEAD.lat,
       destLng: DEST_AHEAD.lng,
       seats: 1,
-      paymentMethod: "momo",
     });
     expect(res.status).toBe(StatusCodes.CREATED);
   });
@@ -153,7 +151,6 @@ describe("Booking Phase 4 — route-corridor matching (with a polyline)", () => 
       destLat: DEST_BEHIND.lat,
       destLng: DEST_BEHIND.lng,
       seats: 1,
-      paymentMethod: "momo",
     });
     expect(res.status).toBe(StatusCodes.NOT_FOUND); // wrong direction -> demand
   });

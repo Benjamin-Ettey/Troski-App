@@ -62,7 +62,8 @@ export const startRunSchema = z
     toLat: z.coerce.number().min(-90).max(90).optional(),
     toLng: z.coerce.number().min(-180).max(180).optional(),
     toTown: z.string().trim().min(2).optional(),
-    availableSeats: z.coerce.number().int().min(0).optional(),
+    // Required: the driver must tell us how many vacant seats they have for this run.
+    availableSeats: z.coerce.number().int().min(0),
   })
   .refine((d) => (d.fromLat != null && d.fromLng != null) || !!d.fromTown, {
     message: "Provide start coordinates (fromLat/fromLng) or fromTown",

@@ -82,7 +82,7 @@ const BookingSchema = new mongoose.Schema(
 
     paymentMethod: {
       type: String,
-      enum: ["cash", "momo"],
+      enum: ["momo"],
       default: "momo",
     },
 

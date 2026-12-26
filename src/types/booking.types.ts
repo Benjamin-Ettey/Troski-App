@@ -8,7 +8,7 @@ export type BookingStatus =
   | "expired" // no driver accepted within the allowed window
   | "no_drivers"; // no matching drivers were available at request time
 
-export type PaymentMethod = "cash" | "momo";
+export type PaymentMethod = "momo";
 
 export type PaymentStatus =
   | "pending"
