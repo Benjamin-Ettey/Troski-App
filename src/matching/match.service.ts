@@ -12,7 +12,7 @@
 import { StatusCodes } from "http-status-codes";
 import { Types } from "mongoose";
 import Booking from "../models/Booking";
-import { ServiceResponse } from "../services/auth/local/auth.service";
+import { ServiceResponse } from "../../src/types/response.types";
 import type { BookingStatus } from "../types/booking.types";
 import { findNearbyRuns } from "../services/driver/run.service";
 import { haversineKm } from "./locationLookup";

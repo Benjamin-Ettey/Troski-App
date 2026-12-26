@@ -5,7 +5,7 @@ import {
 } from "../email/email.service";
 import DriverProfile from "../../models/DriverProfile";
 import Vehicle from "../../models/Vehicle";
-import { ServiceResponse } from "../auth/local/auth.service";
+import { ServiceResponse } from "../../types/response.types";
 
 type ListQuery = { status?: string; page?: number; limit?: number };
 

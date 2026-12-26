@@ -2,7 +2,7 @@ import { StatusCodes } from "http-status-codes";
 import DriverProfile from "../../models/DriverProfile";
 import Vehicle from "../../models/Vehicle";
 import { uploadSingleFile } from "../fileUpload/fileUpload.service";
-import { ServiceResponse } from "../auth/local/auth.service";
+import { ServiceResponse } from "../../types/response.types";
 import { Types } from "mongoose";
 
 export const submitKycService = async (

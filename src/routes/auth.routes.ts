@@ -1,6 +1,10 @@
 import { Router } from "express";
 import rateLimiter from "express-rate-limit";
-import { authenticateUser } from "../middleware/auth.middleware";
+import {
+  authenticateUser,
+  authorizeRoles,
+  authorizeAdminRoles,
+} from "../middleware/auth.middleware";
 import validate from "../middleware/validation.middleware";
 import {
   requestSmsOtp,
@@ -11,7 +15,10 @@ import {
   loginDriver,
   logoutUser,
   registerAdmin,
+  acceptAdminInvitation,
   loginAdmin,
+  forgotAdminPassword,
+  resetAdminPassword,
   googleAuth,
   requestForgotPinSmsOtp,
   requestForgotPinEmailOtp,
@@ -27,7 +34,10 @@ import {
   registerDriverSchema,
   loginSchema,
   registerAdminSchema,
+  acceptAdminInvitationSchema,
   loginAdminSchema,
+  forgotAdminPasswordSchema,
+  resetAdminPasswordSchema,
   googleAuthSchema,
   forgotPinSchema,
   changePinSchema,
@@ -138,11 +148,36 @@ router.post(
 // Admin Auth
 router.post(
   "/admin/register",
+  authenticateUser,
+  authorizeRoles("admin"),
+  authorizeAdminRoles("SUPER_ADMIN"),
   apiLimiter,
   validate(registerAdminSchema),
   registerAdmin,
 );
+
+router.post(
+  "/admin/accept-invitation",
+  apiLimiter,
+  validate(acceptAdminInvitationSchema),
+  acceptAdminInvitation,
+);
+
 router.post("/admin/login", apiLimiter, validate(loginAdminSchema), loginAdmin);
+
+router.post(
+  "/admin/forgot-password",
+  apiLimiter,
+  validate(forgotAdminPasswordSchema),
+  forgotAdminPassword,
+);
+
+router.post(
+  "/admin/reset-password",
+  apiLimiter,
+  validate(resetAdminPasswordSchema),
+  resetAdminPassword,
+);
 
 // Google Auth
 router.post("/google", apiLimiter, validate(googleAuthSchema), googleAuth);

@@ -1,7 +1,20 @@
 import { Types } from "mongoose";
 
+export const ADMIN_ROLES = [
+  "SUPER_ADMIN",
+  "OPERATIONS_ADMIN",
+  "FINANCE_ADMIN",
+  "SUPPORT_ADMIN",
+] as const;
+
+export type AdminRoleType = (typeof ADMIN_ROLES)[number];
+
 export type RoleType = "passenger" | "driver" | "admin";
-export type AccountStatusType = "active" | "suspended" | "deactivated";
+export type AccountStatusType =
+  | "active"
+  | "pending"
+  | "suspended"
+  | "deactivated";
 export type DriverVerificationStatus =
   | "incomplete"
   | "pending"
@@ -26,4 +39,7 @@ export type TokenUser = {
   name: string;
   role: RoleType;
   accountStatus: AccountStatusType;
+  adminRole?: AdminRoleType;
+  adminId?: string;
+  adminTokenVersion?: number;
 };

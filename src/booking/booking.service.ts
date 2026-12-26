@@ -12,7 +12,7 @@ import mongoose, { Types } from "mongoose";
 import Booking from "../models/Booking";
 import DriverProfile from "../models/DriverProfile";
 import DriverRun from "../models/DriverRun";
-import { ServiceResponse } from "../services/auth/local/auth.service";
+import { ServiceResponse } from "../../src/types/response.types";
 import { haversineKm } from "../matching/locationLookup";
 import { calculateRouteFare } from "../matching/fare.service";
 import { paymentService } from "../services/payment/payment.service";

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ADMIN_ROLES } from "../types/user.types";
 
 const pinSchema = z
   .string()
@@ -6,6 +7,24 @@ const pinSchema = z
   .regex(/^\d+$/, "PIN must contain only numbers");
 
 const phoneSchema = z.string().min(10, "Invalid phone number");
+
+const adminEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email("Invalid email address"));
+
+export const adminPasswordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters long")
+  .max(128, "Password must not exceed 128 characters")
+  .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+  .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+  .regex(/\d/, "Password must contain at least one number")
+  .regex(
+    /[^A-Za-z0-9]/,
+    "Password must contain at least one special character",
+  );
 
 export const registerPassengerSchema = z.object({
   name: z.string().min(2, "Name is required"),
@@ -54,15 +73,32 @@ export const loginSchema = z.object({
 });
 
 export const registerAdminSchema = z.object({
-  name: z.string().min(2, "Name is required"),
-  email: z.email("Invalid email address"),
-  adminId: z.string().min(4, "Admin ID must be at least 4 characters long"),
-  password: z.string().min(8, "Password must be at least 8 characters long"),
+  name: z
+    .string()
+    .trim()
+    .min(2, "Name is required")
+    .max(100, "Name must not exceed 100 characters"),
+  email: adminEmailSchema,
+  adminRole: z.enum(ADMIN_ROLES, { message: "Invalid administrator role" }),
+});
+
+export const acceptAdminInvitationSchema = z.object({
+  token: z.string().trim().min(1, "Invitation token is required"),
+  password: adminPasswordSchema,
 });
 
 export const loginAdminSchema = z.object({
-  adminId: z.string().min(1, "Admin ID is required"),
+  email: adminEmailSchema,
   password: z.string().min(1, "Password is required"),
+});
+
+export const forgotAdminPasswordSchema = z.object({
+  email: adminEmailSchema,
+});
+
+export const resetAdminPasswordSchema = z.object({
+  token: z.string().trim().min(1, "Reset token is required"),
+  password: adminPasswordSchema,
 });
 
 export const googleAuthSchema = z.object({
