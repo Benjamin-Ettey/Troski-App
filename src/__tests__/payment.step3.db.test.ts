@@ -76,6 +76,7 @@ beforeEach(async () => {
     distanceKm: 12,
     seatsRequested: 1,
     fareEstimate: 7,
+    status: "accepted", // passengers can only pay once a driver has accepted
   });
   bookingId = booking._id;
 });
@@ -129,6 +130,27 @@ describe("Payments Step 3 — charge success holds funds in escrow", () => {
     // Idempotent: applying again does not double-post to the ledger.
     await svc.applyChargeSuccessByReference(reference);
     expect(await getBalance("escrow")).toBe(7);
+  });
+
+  it("refunds a payment that lands just after the booking was cancelled", async () => {
+    const paystack = makePaystack({ amount: 7 });
+    const svc = createPaymentService({
+      paystack: {
+        ...paystack,
+        // The booking times out while we wait for Paystack to answer.
+        verifyTransaction: async (reference) => {
+          await Booking.updateOne({ _id: bookingId }, { $set: { status: "cancelled" } });
+          return paystack.verifyTransaction(reference);
+        },
+      },
+    });
+    const { data } = await svc.initializeCharge(passengerId, String(bookingId));
+    await svc.applyChargeSuccessByReference(data.reference);
+
+    const tx = await PaymentTransaction.findOne({ reference: data.reference });
+    expect(tx?.escrowStatus).toBe("refunded");
+    expect((await Booking.findById(bookingId))?.paymentStatus).toBe("refunded");
+    expect(await getBalance("escrow")).toBe(0);
   });
 
   it("does not hold funds when the payment did not succeed", async () => {

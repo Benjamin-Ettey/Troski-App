@@ -9,10 +9,8 @@ import Booking from "../models/Booking";
 import DriverProfile from "../models/DriverProfile";
 import DriverRun from "../models/DriverRun";
 import type { CancelledBy } from "../types/booking.types";
-import {
-  canAccessRideDetails,
-  getBookingRideDetailsService,
-} from "../booking/booking.service";
+import { canAccessRideDetails } from "../booking/access";
+import { getBookingRideDetailsService } from "../booking/booking.service";
 
 export const trackBooking = async (
   req: Request,

@@ -2,11 +2,10 @@
  * THE MATCHER — the brain that pairs a passenger with a trotro.
  *
  * In plain words: when someone wants a ride, this file looks at the trotros
- * driving nearby, works out which one is going their way, finds a safe spot on
- * that trotro's route for the person to walk to and wait, checks they can get
- * there in time to catch it (a trotro doesn't stop and wait around), and then
- * books them a seat. If no trotro fits, it remembers the request so a new route
- * can be offered later (that part lives in demand.service).
+ * driving nearby and offers the trip to the nearest one that is actually going
+ * their way (that check is in routeFit). If that driver says no, or doesn't
+ * answer in 30 seconds, it offers the same trip to the next one. If no trotro fits, it remembers the request so a new
+ * route can be offered later (that part lives in demand.service).
  */
 
 import { StatusCodes } from "http-status-codes";
@@ -16,12 +15,19 @@ import { ServiceResponse } from "../../src/types/response.types";
 import type { BookingStatus } from "../types/booking.types";
 import { findNearbyRuns } from "../services/driver/run.service";
 import { haversineKm } from "./locationLookup";
-import { calculateRouteFare } from "./fare.service";
+import { quoteFare } from "./fareQuote.service";
 import { recordDemand, runClustering } from "./demand.service";
-import zonesConfig from "../data/zonesConfig";
-import { publish } from "../services/realtime/sse";
+import { servesRider } from "./routeFit";
+import {
+  publish,
+  bookingChannel,
+  driverChannel,
+} from "../services/realtime/sse";
 
 const SEARCH_RADIUS_KM = 5;
+// Many nearby trotros will be going elsewhere, so look past the closest few.
+const MAX_CANDIDATES = 100;
+export const OFFER_TIMEOUT_MS = 30 * 1000;
 const URBAN_SPEED_KMH = 25;
 const READY_BUFFER_MIN = Number(process.env.MATCH_READY_BUFFER_MIN || 2);
 const MAX_WAIT_MIN = Number(process.env.MATCH_MAX_WAIT_MIN || 15);
@@ -33,8 +39,6 @@ const ACTIVE_STATUSES: BookingStatus[] = [
 ];
 
 type Coord = { lat: number; lng: number };
-
-export const bookingDeclinesCache = new Map<string, Set<string>>();
 
 const vanPosition = (run: any): Coord => ({
   lng: run.currentLocation.coordinates[0],
@@ -57,79 +61,121 @@ export const assessTiming = (
   return { readyIn, waitMin, feasible };
 };
 
-export const evaluateCandidates = async (
-  candidates: any[],
-  passenger: Coord,
-) => {
-  const evaluated = candidates
+export type Trip = { pickup: Coord; dest: Coord };
+
+/** The nearest trotro that is going this passenger's way, or null. */
+export const pickBestRun = (candidates: any[], { pickup, dest }: Trip) => {
+  const nearestFirst = candidates
     .map((run) => {
       const van = vanPosition(run);
-      const distanceToPickupKm = haversineKm(
-        van.lat,
-        van.lng,
-        passenger.lat,
-        passenger.lng,
-      );
-
-      if (distanceToPickupKm > SEARCH_RADIUS_KM) return null;
-
-      const pickup: Coord = { lat: passenger.lat, lng: passenger.lng };
-      const vanEta = etaToPickup(distanceToPickupKm);
-      const walkEta = 0;
-
-      const { readyIn, waitMin, feasible } = assessTiming(
-        walkEta,
-        vanEta,
-        READY_BUFFER_MIN,
-        MAX_WAIT_MIN,
-      );
-
       return {
         run,
-        pickup,
-        distanceToPickupKm,
-        vanEta,
-        walkEta,
-        readyIn,
-        waitMin,
-        feasible,
+        van,
+        distanceToPickupKm: haversineKm(van.lat, van.lng, pickup.lat, pickup.lng),
       };
     })
-    .filter((e): e is NonNullable<typeof e> => e !== null);
+    .filter((c) => c.distanceToPickupKm <= SEARCH_RADIUS_KM)
+    .sort((a, b) => a.distanceToPickupKm - b.distanceToPickupKm);
 
-  const viable = evaluated.filter((e) => e.feasible);
-  viable.sort(
-    (a, b) =>
-      a.distanceToPickupKm - b.distanceToPickupKm || a.vanEta - b.vanEta,
-  );
-  return viable;
+  for (const { run, van, distanceToPickupKm } of nearestFirst) {
+    // The trotro picks passengers up where they are, so there's no walk.
+    const walkEta = 0;
+    const vanEta = etaToPickup(distanceToPickupKm);
+    const { readyIn, waitMin, feasible } = assessTiming(walkEta, vanEta);
+    if (!feasible) continue;
+
+    const end = { lat: run.destination.latitude, lng: run.destination.longitude };
+    const goingTheirWay = servesRider(
+      { van, end, routePolyline: run.routePolyline },
+      { pickup, dest },
+    );
+    if (goingTheirWay) return { run, pickup, vanEta, walkEta, readyIn, waitMin };
+  }
+  return null;
 };
 
-export const findNextBestDriver = async (
-  booking: any,
-  excludedDriverIds: Set<string>,
-) => {
+/** What a driver's app receives for an offer. */
+export const offerDetails = (booking: any) => ({
+  bookingId: booking._id,
+  pickupPoint: booking.pickupPoint,
+  readyInMinutes: booking.walkMinutes,
+  waitMinutes: booking.waitMinutes,
+  // So the app can show a countdown.
+  expiresAt: booking.offeredAt
+    ? new Date(booking.offeredAt.getTime() + OFFER_TIMEOUT_MS)
+    : null,
+});
+
+const sendOffer = (booking: any): void =>
+  publish(
+    driverChannel(booking.driver),
+    "new_booking_offer",
+    offerDetails(booking),
+  );
+
+/**
+ * After a driver declines or doesn't answer: offer the same booking to the next
+ * trotro that fits, skipping everyone who already had their turn. If nobody is left, the booking ends as
+ * "no_drivers". Returns whether another driver was found.
+ */
+export const offerToNextDriver = async (bookingId: string): Promise<boolean> => {
+  // Only while it's unassigned, so we never take it from a driver who has it.
+  const unassigned = {
+    _id: bookingId,
+    status: "requested" as const,
+    driver: null,
+  };
+  const booking = await Booking.findOne(unassigned).select("+declinedBy");
+  if (!booking?.pickup || !booking.destination) return false;
+
+  const hadTheirTurn = new Set((booking.declinedBy ?? []).map(String));
   const candidates = await findNearbyRuns({
     lat: booking.pickup.latitude,
     lng: booking.pickup.longitude,
     minSeats: booking.seatsRequested,
     radiusKm: SEARCH_RADIUS_KM,
+    limit: MAX_CANDIDATES,
   });
-
-  const filteredCandidates = candidates.filter(
-    (run) => !excludedDriverIds.has(String(run.driver)),
+  const next = pickBestRun(
+    candidates.filter((run) => !hadTheirTurn.has(String(run.driver))),
+    {
+      pickup: { lat: booking.pickup.latitude, lng: booking.pickup.longitude },
+      dest: {
+        lat: booking.destination.latitude,
+        lng: booking.destination.longitude,
+      },
+    },
   );
 
-  if (!filteredCandidates.length) return null;
+  if (!next) {
+    const ended = await Booking.findOneAndUpdate(unassigned, {
+      $set: { status: "no_drivers" },
+    });
+    if (ended) publish(bookingChannel(bookingId), "booking_declined", {});
+    return false;
+  }
 
-  const passenger: Coord = {
-    lat: booking.pickup.latitude,
-    lng: booking.pickup.longitude,
-  };
+  const offered = await Booking.findOneAndUpdate(
+    unassigned,
+    {
+      $set: {
+        driver: next.run.driver,
+        run: next.run._id,
+        vehicle: next.run.vehicle ?? null,
+        etaMinutes: next.vanEta,
+        walkMinutes: next.walkEta,
+        waitMinutes: next.waitMin,
+        offeredAt: new Date(),
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!offered) return false; // cancelled or expired while we were looking
 
-  const viable = await evaluateCandidates(filteredCandidates, passenger);
-
-  return viable.length > 0 ? viable[0] : null;
+  sendOffer(offered);
+  // No driver details: the passenger hasn't paid yet.
+  publish(bookingChannel(bookingId), "trying_next_driver", {});
+  return true;
 };
 
 export const matchRideService = async (
@@ -179,6 +225,7 @@ export const matchRideService = async (
     lng: payload.pickupLng,
     minSeats: payload.seats,
     radiusKm: SEARCH_RADIUS_KM,
+    limit: MAX_CANDIDATES,
   });
 
   const registerUnmetDemand = async (
@@ -196,7 +243,11 @@ export const matchRideService = async (
       },
       payload.seats,
     );
-    await runClustering();
+    // In the background: grouping may ask Google for routes, and this passenger
+    // shouldn't wait for that.
+    void runClustering().catch((err) =>
+      console.error("[demand] clustering failed", err),
+    );
     return {
       status: StatusCodes.NOT_FOUND,
       message,
@@ -207,29 +258,16 @@ export const matchRideService = async (
   if (!candidates.length)
     return registerUnmetDemand("No trotro available near you right now.");
 
-  const passenger: Coord = { lat: payload.pickupLat, lng: payload.pickupLng };
+  const chosen = pickBestRun(candidates, {
+    pickup: { lat: payload.pickupLat, lng: payload.pickupLng },
+    dest: { lat: payload.destLat, lng: payload.destLng },
+  });
+  if (!chosen)
+    return registerUnmetDemand("No nearby trotro is going your way right now.");
 
-  const viable = await evaluateCandidates(candidates, passenger);
-
-  if (!viable.length)
-    return registerUnmetDemand(
-      "No nearby trotro can reach your pickup location in time.",
-    );
-
-  const chosen = viable[0];
-
-  const distanceKm = haversineKm(
-    payload.pickupLat,
-    payload.pickupLng,
-    payload.destLat,
-    payload.destLng,
-  );
-
-  const fare = calculateRouteFare({
-    pickupZone: "REGIONAL_RURAL",
-    dropoffZone: "REGIONAL_RURAL",
-    distanceInKm: distanceKm,
-    zonesConfig,
+  const { fare, pickupZone, dropoffZone, distanceSource } = await quoteFare({
+    pickup: { lat: payload.pickupLat, lng: payload.pickupLng },
+    dropoff: { lat: payload.destLat, lng: payload.destLng },
     seats: payload.seats,
   });
 
@@ -243,10 +281,12 @@ export const matchRideService = async (
     pickup: {
       latitude: chosen.pickup.lat,
       longitude: chosen.pickup.lng,
+      zoneId: pickupZone,
     },
     destination: {
       latitude: payload.destLat,
       longitude: payload.destLng,
+      zoneId: dropoffZone,
     },
     pickupPoint: {
       latitude: chosen.pickup.lat,
@@ -260,14 +300,10 @@ export const matchRideService = async (
     waitMinutes: chosen.waitMin,
     paymentMethod: "momo",
     status: "requested",
+    offeredAt: new Date(),
   });
 
-  publish(`driver_${chosen.run.driver}`, "new_booking_offer", {
-    bookingId: booking._id,
-    pickupPoint: booking.pickupPoint,
-    readyInMinutes: chosen.readyIn,
-    waitMinutes: chosen.waitMin,
-  });
+  sendOffer(booking);
 
   // Every booking is momo (prepaid via escrow), so driver details stay hidden
   // until payment clears.
@@ -298,7 +334,7 @@ export const matchRideService = async (
       walkMinutes: chosen.walkEta,
       readyInMinutes: chosen.readyIn,
       waitMinutes: chosen.waitMin,
-      fare: { total, ...fare },
+      fare: { total, ...fare, distanceSource },
     },
   };
 };

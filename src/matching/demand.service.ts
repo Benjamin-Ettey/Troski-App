@@ -3,8 +3,9 @@
  *
  * In plain words: sometimes no trotro is going where a passenger wants. This
  * file writes those unmet requests onto a "board." When enough people (5 or
- * more) want the same trip from the same area, it bundles them together and
- * offers a nearby driver the chance to run that brand-new route.
+ * more) waiting near each other could share one road, even if some get off
+ * earlier than others, it bundles them together and offers a nearby driver the
+ * chance to run that brand-new route.
  */
 
 import { StatusCodes } from "http-status-codes";
@@ -14,19 +15,55 @@ import DemandCluster from "../models/DemandCluster";
 import DriverProfile from "../models/DriverProfile";
 import DriverRun from "../models/DriverRun";
 import { ServiceResponse } from "../../src/types/response.types";
+import Booking from "../models/Booking";
 import { mapsService } from "./maps.service";
-import { publish, demandChannel } from "../services/realtime/sse";
+import { decodePolyline, type Point } from "./polyline";
+import { servesRider } from "./routeFit";
+import { resolveZone } from "./zoneResolver";
+import { publish, demandChannel, driverChannel } from "../services/realtime/sse";
 import { toCell, formClusters, type DemandItem } from "./demand.core";
-import type { LocationPoint } from "../types/booking.types";
+import type { BookingStatus, LocationPoint } from "../types/booking.types";
 
 const DEMAND_WINDOW_MIN = 30;
 const DRIVER_DEMAND_RADIUS_KM = 8;
 const demandWindowCutoff = (): Date =>
   new Date(Date.now() - DEMAND_WINDOW_MIN * 60 * 1000);
+const COMMITTED_STATUSES: BookingStatus[] = [
+  "requested",
+  "accepted",
+  "arrived",
+  "in_progress",
+];
+
+// Grouping runs every couple of minutes over the same waiting people, so remember
+// each road for as long as they can be waiting instead of paying Google again.
+const pathCache = new Map<string, { at: number; path: Promise<Point[] | null> }>();
+
+const getPath = (from: Point, to: Point): Promise<Point[] | null> => {
+  const expired = demandWindowCutoff().getTime();
+  for (const [key, entry] of pathCache)
+    if (entry.at < expired) pathCache.delete(key);
+
+  const key = [from.lat, from.lng, to.lat, to.lng]
+    .map((n) => n.toFixed(4))
+    .join(",");
+  const known = pathCache.get(key);
+  if (known) return known.path;
+
+  const path = mapsService
+    .getDirections(from, to, { traffic: false })
+    .then((r) => (r.polyline ? decodePolyline(r.polyline) : null))
+    .catch(() => {
+      pathCache.delete(key); // try again next time
+      return null;
+    });
+  pathCache.set(key, { at: Date.now(), path });
+  return path;
+};
 
 export const recordDemand = async (
   passengerId: Types.ObjectId,
-  pickup: { lat: number; lng: number; zoneId?: string },
+  pickup: Point,
   destination: LocationPoint,
   seats: number,
 ): Promise<any> => {
@@ -35,10 +72,12 @@ export const recordDemand = async (
     pickup: {
       latitude: pickup.lat,
       longitude: pickup.lng,
+      zoneId: resolveZone(pickup.lat, pickup.lng),
     },
     destination: {
       latitude: destination.latitude,
       longitude: destination.longitude,
+      zoneId: resolveZone(destination.latitude, destination.longitude),
     },
     originH3: toCell(pickup.lat, pickup.lng),
     seats,
@@ -59,23 +98,44 @@ export const runClustering = async (): Promise<{ clustersFormed: number }> => {
     return {
       id: String(r._id),
       h3: r.originH3 as string,
-      destZone: r.destination?.zoneId as string,
-      lat: r.pickup?.latitude as number,
-      lng: r.pickup?.longitude as number,
+      pickup: {
+        lat: r.pickup?.latitude as number,
+        lng: r.pickup?.longitude as number,
+      },
+      dest: {
+        lat: r.destination?.latitude as number,
+        lng: r.destination?.longitude as number,
+      },
       seats: (r.seats as number) ?? 1,
     };
   });
 
-  const clusters = formClusters(items);
+  const clusters = await formClusters(items, getPath);
   let clustersFormed = 0;
 
   for (const cluster of clusters) {
-    const rep = byId.get(cluster.requestIds[0]);
+    // Claim the requests first. If another run of this got to any of them, let go
+    // so nobody ends up in two groups.
+    const clusterId = new Types.ObjectId();
+    const claimed = await DemandRequest.updateMany(
+      { _id: { $in: cluster.requestIds }, status: "pending" },
+      { $set: { status: "clustered", cluster: clusterId } },
+    );
+    if (claimed.modifiedCount < cluster.requestIds.length) {
+      await DemandRequest.updateMany(
+        { cluster: clusterId },
+        { $set: { status: "pending", cluster: null } },
+      );
+      continue;
+    }
+
+    const rep = byId.get(cluster.furthestId);
     const [doc] = await DemandCluster.create([
       {
+        _id: clusterId,
         destination: {
           town: rep.destination?.town,
-          zoneId: cluster.destZone,
+          zoneId: rep.destination?.zoneId,
           latitude: rep.destination?.latitude,
           longitude: rep.destination?.longitude,
         },
@@ -90,10 +150,6 @@ export const runClustering = async (): Promise<{ clustersFormed: number }> => {
       },
     ]);
 
-    await DemandRequest.updateMany(
-      { _id: { $in: cluster.requestIds } },
-      { $set: { status: "clustered", cluster: doc._id } },
-    );
     clustersFormed++;
 
     // Notify drivers if 5 or more passengers form a cluster
@@ -112,7 +168,7 @@ export const runClustering = async (): Promise<{ clustersFormed: number }> => {
       }).select("driver");
 
       for (const run of nearbyRuns) {
-        publish(`driver_${run.driver}`, "high_demand_alert", {
+        publish(driverChannel(run.driver), "high_demand_alert", {
           clusterId: doc._id,
           passengerCount: cluster.passengerCount,
           location: doc.centroid?.coordinates,
@@ -202,6 +258,53 @@ export const acceptDemandService = async (
       message: "You need an active run to accept demand",
     };
 
+  const taken: ServiceResponse = {
+    status: StatusCodes.CONFLICT,
+    message: "This demand is no longer available",
+  };
+  const offer = await DemandCluster.findOne({ _id: clusterId, status: "open" });
+  if (!offer?.destination || !offer.centroid) return taken;
+
+  // The new route: from the trotro, past the waiting group, to the furthest stop.
+  const [vanLng, vanLat] = run.currentLocation!.coordinates as number[];
+  const [groupLng, groupLat] = offer.centroid.coordinates as number[];
+  const van = { lat: vanLat, lng: vanLng };
+  const end = {
+    lat: offer.destination.latitude,
+    lng: offer.destination.longitude,
+  };
+  const route = await mapsService
+    .getDirections(van, end, {
+      traffic: false,
+      via: [{ lat: groupLat, lng: groupLng }],
+    })
+    .catch(() => null);
+  const routePolyline = route?.polyline || null;
+
+  // Passengers this driver already has must still reach their stops.
+  const committed = await Booking.find({
+    run: run._id,
+    status: { $in: COMMITTED_STATUSES },
+  });
+  const allStillFit = committed.every((b) =>
+    servesRider(
+      { van, end, routePolyline },
+      {
+        pickup:
+          b.status === "in_progress"
+            ? undefined
+            : { lat: b.pickup!.latitude, lng: b.pickup!.longitude },
+        dest: { lat: b.destination!.latitude, lng: b.destination!.longitude },
+      },
+    ),
+  );
+  if (!allStillFit)
+    return {
+      status: StatusCodes.CONFLICT,
+      message:
+        "You have passengers whose stops aren't on this route. Finish their trips first.",
+    };
+
   const cluster = await DemandCluster.findOneAndUpdate(
     { _id: clusterId, status: "open" },
     {
@@ -214,11 +317,7 @@ export const acceptDemandService = async (
     },
     { new: true },
   );
-  if (!cluster)
-    return {
-      status: StatusCodes.CONFLICT,
-      message: "This demand is no longer available",
-    };
+  if (!cluster) return taken;
 
   run.destination = {
     town: cluster.destination?.town ?? "Destination",
@@ -226,18 +325,9 @@ export const acceptDemandService = async (
     latitude: cluster.destination?.latitude as number,
     longitude: cluster.destination?.longitude as number,
   };
-  const [vanLng, vanLat] = run.currentLocation!.coordinates as number[];
-  try {
-    const dir = await mapsService.getDirections(
-      { lat: vanLat, lng: vanLng },
-      {
-        lat: cluster.destination?.latitude as number,
-        lng: cluster.destination?.longitude as number,
-      },
-    );
-    run.routePolyline = dir.polyline;
-    run.routeDistanceKm = dir.distanceKm;
-  } catch {}
+  // Never keep the old route: passengers are matched against it.
+  run.routePolyline = routePolyline;
+  run.routeDistanceKm = route?.distanceKm ?? null;
   await run.save();
 
   const requests = await DemandRequest.find({ cluster: cluster._id });

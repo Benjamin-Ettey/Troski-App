@@ -16,6 +16,7 @@ import Booking from "../models/Booking";
 import { publish, bookingChannel } from "../services/realtime/sse";
 import { haversineKm } from "../matching/locationLookup";
 import { mapsService } from "../matching/maps.service";
+import { canAccessRideDetails } from "./access";
 import { completeBooking } from "./lifecycle.service";
 import type { BookingStatus } from "../types/booking.types";
 
@@ -55,6 +56,59 @@ const refreshGoogleEta = (
     .finally(() => etaInFlight.delete(bookingId));
 };
 
+/** Send one passenger the van's position, and the one-time "start walking" alert. */
+const sendLiveUpdate = async (
+  booking: any,
+  vanLat: number,
+  vanLng: number,
+): Promise<void> => {
+  const bid = String(booking._id);
+  const pLat = booking.pickupPoint?.latitude;
+  const pLng = booking.pickupPoint?.longitude;
+
+  let etaMinutes: number | null = null;
+  let etaSource: "google" | "estimate" | null = null;
+  if (pLat != null && pLng != null) {
+    // Instant rough ETA — always available, never blocks.
+    const km = haversineKm(vanLat, vanLng, pLat, pLng);
+    const roughEta = Math.max(0, Math.round((km / URBAN_SPEED_KMH) * 60));
+
+    // Prefer a recent Google ETA if we have one.
+    const cached = etaCache.get(bid);
+    const fresh = cached != null && Date.now() - cached.at < ETA_REFRESH_MS;
+    etaMinutes = fresh ? cached!.etaMinutes : roughEta;
+    etaSource = fresh ? "google" : "estimate";
+
+    // When the van is getting close and our cache is stale, refresh in the
+    // background (fire-and-forget — the next ticks pick up the fresh value).
+    if (roughEta <= ETA_REFRESH_WITHIN_MIN && !fresh && !etaInFlight.has(bid)) {
+      refreshGoogleEta(bid, { lat: vanLat, lng: vanLng }, { lat: pLat, lng: pLng });
+    }
+  }
+
+  const channel = bookingChannel(bid);
+  publish(channel, "van_location", {
+    van: { latitude: vanLat, longitude: vanLng },
+    etaMinutes,
+    etaSource,
+    pickupPoint: booking.pickupPoint,
+    status: booking.status,
+  });
+
+  if (
+    etaMinutes != null &&
+    etaMinutes <= ALERT_THRESHOLD_MIN &&
+    !booking.pickupAlertSent
+  ) {
+    publish(channel, "head_to_pickup", {
+      pickupPoint: booking.pickupPoint,
+      etaMinutes,
+    });
+    booking.pickupAlertSent = true;
+    await booking.save();
+  }
+};
+
 export const broadcastRunLocation = async (run: any): Promise<void> => {
   const bookings = await Booking.find({
     run: run._id,
@@ -66,56 +120,12 @@ export const broadcastRunLocation = async (run: any): Promise<void> => {
   const vanLat = run.currentLocation.coordinates[1];
 
   for (const booking of bookings) {
-    // ENFORCEMENT: Halt event broadcasting for this passenger if ride is locked
-    const canAccess =
-      booking.paymentMethod === "momo" ||
-      booking.paymentStatus === "escrow_held";
-    if (!canAccess) continue;
-
     const bid = String(booking._id);
-    const pLat = booking.pickupPoint?.latitude;
-    const pLng = booking.pickupPoint?.longitude;
 
-    let etaMinutes: number | null = null;
-    let etaSource: "google" | "estimate" | null = null;
-    if (pLat != null && pLng != null) {
-      // Instant rough ETA — always available, never blocks.
-      const km = haversineKm(vanLat, vanLng, pLat, pLng);
-      const roughEta = Math.max(0, Math.round((km / URBAN_SPEED_KMH) * 60));
-
-      // Prefer a recent Google ETA if we have one.
-      const cached = etaCache.get(bid);
-      const fresh = cached != null && Date.now() - cached.at < ETA_REFRESH_MS;
-      etaMinutes = fresh ? cached!.etaMinutes : roughEta;
-      etaSource = fresh ? "google" : "estimate";
-
-      // When the van is getting close and our cache is stale, refresh in the
-      // background (fire-and-forget — the next ticks pick up the fresh value).
-      if (roughEta <= ETA_REFRESH_WITHIN_MIN && !fresh && !etaInFlight.has(bid)) {
-        refreshGoogleEta(bid, { lat: vanLat, lng: vanLng }, { lat: pLat, lng: pLng });
-      }
-    }
-
-    const channel = bookingChannel(bid);
-    publish(channel, "van_location", {
-      van: { latitude: vanLat, longitude: vanLng },
-      etaMinutes,
-      etaSource,
-      pickupPoint: booking.pickupPoint,
-      status: booking.status,
-    });
-
-    if (
-      etaMinutes != null &&
-      etaMinutes <= ALERT_THRESHOLD_MIN &&
-      !booking.pickupAlertSent
-    ) {
-      publish(channel, "head_to_pickup", {
-        pickupPoint: booking.pickupPoint,
-        etaMinutes,
-      });
-      booking.pickupAlertSent = true;
-      await booking.save();
+    // Only passengers who have paid may see where the van is. Trips still finish
+    // at the destination either way.
+    if (canAccessRideDetails(booking)) {
+      await sendLiveUpdate(booking, vanLat, vanLng);
     }
 
     if (booking.status === "in_progress") {

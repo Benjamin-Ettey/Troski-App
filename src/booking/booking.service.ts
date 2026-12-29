@@ -13,15 +13,20 @@ import Booking from "../models/Booking";
 import DriverProfile from "../models/DriverProfile";
 import DriverRun from "../models/DriverRun";
 import { ServiceResponse } from "../../src/types/response.types";
-import { haversineKm } from "../matching/locationLookup";
-import { calculateRouteFare } from "../matching/fare.service";
+import { quoteFare } from "../matching/fareQuote.service";
 import { paymentService } from "../services/payment/payment.service";
+import { offerToNextDriver, OFFER_TIMEOUT_MS } from "../matching/match.service";
+import { canAccessRideDetails, isPaid, PAID_STATUSES } from "./access";
 import { completeBooking, returnSeatToRun } from "./lifecycle.service";
-import { publish, bookingChannel } from "../services/realtime/sse";
-import zonesConfig from "../data/zonesConfig";
+import {
+  publish,
+  bookingChannel,
+  driverChannel,
+} from "../services/realtime/sse";
 import type { BookingStatus, CancelledBy } from "../types/booking.types";
 
 const REQUEST_EXPIRY_MINUTES = 15;
+const PAYMENT_WINDOW_MINUTES = 5;
 
 const DRIVER_TRANSITIONS: Record<string, BookingStatus[]> = {
   accepted: ["arrived"],
@@ -33,12 +38,6 @@ const STATUS_TIMESTAMP: Record<string, string> = {
   arrived: "arrivedAt",
   in_progress: "startedAt",
   completed: "completedAt",
-};
-
-export const canAccessRideDetails = (booking: any): boolean => {
-  return (
-    booking.paymentMethod === "momo" || booking.paymentStatus === "escrow_held"
-  );
 };
 
 export const maskSensitiveBooking = (
@@ -83,6 +82,69 @@ export const expireStaleRequests = async (): Promise<void> => {
   }
 };
 
+/** Move offers a driver hasn't answered in time on to the next driver. */
+export const expireUnansweredOffers = async (): Promise<void> => {
+  const unanswered = {
+    status: "requested" as const,
+    offeredAt: { $lt: new Date(Date.now() - OFFER_TIMEOUT_MS) },
+  };
+  const overdue = await Booking.find(unanswered).select("driver");
+
+  for (const { _id, driver } of overdue) {
+    // No driver means an earlier hand-over was cut short, so just carry it on.
+    if (driver) {
+      // Re-checks in the same step, in case they accepted just now.
+      const released = await Booking.findOneAndUpdate(
+        { _id, driver, ...unanswered },
+        {
+          $set: { driver: null, run: null, vehicle: null },
+          $addToSet: { declinedBy: driver },
+        },
+      );
+      if (!released) continue;
+      publish(driverChannel(driver), "offer_expired", { bookingId: _id });
+    }
+    await offerToNextDriver(String(_id));
+  }
+};
+
+/** Cancel accepted bookings that weren't paid for in time, and free their seats. */
+export const expireUnpaidBookings = async (): Promise<void> => {
+  const unpaid = {
+    status: "accepted" as const,
+    acceptedAt: {
+      $lt: new Date(Date.now() - PAYMENT_WINDOW_MINUTES * 60 * 1000),
+    },
+    paymentStatus: { $nin: PAID_STATUSES },
+  };
+  const overdue = await Booking.find(unpaid).select("_id");
+
+  for (const { _id } of overdue) {
+    // Re-checks "unpaid" in the same step, in case the payment just landed.
+    const cancelled = await Booking.findOneAndUpdate(
+      { _id, ...unpaid },
+      {
+        $set: {
+          status: "cancelled",
+          cancellation: {
+            by: "system",
+            reason: "payment_timeout",
+            at: new Date(),
+          },
+        },
+      },
+    );
+    if (!cancelled) continue;
+
+    if (cancelled.run) {
+      await returnSeatToRun(cancelled.run, cancelled.seatsRequested as number);
+    }
+    const event = { bookingId: _id, reason: "payment_timeout" };
+    publish(bookingChannel(String(_id)), "booking_cancelled", event);
+    publish(driverChannel(cancelled.driver), "booking_cancelled", event);
+  }
+};
+
 export const estimateFareService = async (
   pickupLatitude: number,
   pickupLongitude: number,
@@ -112,18 +174,9 @@ export const estimateFareService = async (
     };
   }
 
-  const distanceInKm = haversineKm(
-    pickupLatitude,
-    pickupLongitude,
-    dropoffLatitude,
-    dropoffLongitude,
-  );
-
-  const fare = calculateRouteFare({
-    pickupZone: "REGIONAL_RURAL",
-    dropoffZone: "REGIONAL_RURAL",
-    distanceInKm,
-    zonesConfig,
+  const { fare, pickupZone, dropoffZone, distanceSource } = await quoteFare({
+    pickup: { lat: pickupLatitude, lng: pickupLongitude },
+    dropoff: { lat: dropoffLatitude, lng: dropoffLongitude },
     seats,
   });
 
@@ -134,14 +187,16 @@ export const estimateFareService = async (
       pickup: {
         latitude: pickupLatitude,
         longitude: pickupLongitude,
+        zoneId: pickupZone,
       },
       dropoff: {
         latitude: dropoffLatitude,
         longitude: dropoffLongitude,
+        zoneId: dropoffZone,
       },
       seats,
       distanceKm: fare.distanceInKm,
-      distanceSource: "straight-line",
+      distanceSource,
       fare,
     },
   };
@@ -232,7 +287,10 @@ export const declineBookingService = async (
 
   const booking = await Booking.findOneAndUpdate(
     { _id: bookingId, status: "requested", driver: profile._id },
-    { $set: { status: "no_drivers", driver: null, run: null } },
+    {
+      $set: { driver: null, run: null, vehicle: null },
+      $addToSet: { declinedBy: profile._id },
+    },
   );
 
   if (!booking)
@@ -241,7 +299,7 @@ export const declineBookingService = async (
       message: "Offer expired, changed, or not assigned to you.",
     };
 
-  publish(bookingChannel(bookingId), "booking_declined", {});
+  await offerToNextDriver(bookingId);
   return { status: StatusCodes.OK, message: "Booking declined" };
 };
 
@@ -276,6 +334,14 @@ export const updateBookingStatusService = async (
     return {
       status: StatusCodes.BAD_REQUEST,
       message: `Cannot change status from '${booking.status}' to '${nextStatus}'`,
+    };
+  }
+
+  // No arriving or starting until the passenger has paid.
+  if (nextStatus !== "completed" && !isPaid(booking)) {
+    return {
+      status: StatusCodes.PAYMENT_REQUIRED,
+      message: "The passenger hasn't paid for this ride yet.",
     };
   }
 
@@ -366,12 +432,19 @@ export const cancelBookingService = async (
 
   const refreshed = await Booking.findById(booking._id);
 
+  const event = { bookingId: booking._id, cancelledBy: role };
+  publish(bookingChannel(bookingId), "booking_cancelled", event);
+  if (refreshed?.driver)
+    publish(driverChannel(refreshed.driver), "booking_cancelled", event);
+
   return {
     status: StatusCodes.OK,
     message: penaltyApplies
       ? "Booking cancelled. Cancellation fee applied."
       : "Booking cancelled",
-    data: { booking: refreshed ?? booking },
+    data: {
+      booking: maskSensitiveBooking(refreshed ?? booking, role, String(userId)),
+    },
   };
 };
 

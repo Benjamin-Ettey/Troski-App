@@ -22,6 +22,10 @@ const channels = new Map<string, Set<Response>>();
 export const bookingChannel = (bookingId: string): string =>
   `booking:${bookingId}`;
 
+/** Channel name for everything sent to one driver (offers, cancellations, demand). */
+export const driverChannel = (driverProfileId: unknown): string =>
+  `driver_${driverProfileId}`;
+
 /** Channel name for a passenger's demand-request updates. */
 export const demandChannel = (demandId: string): string =>
   `demand:${demandId}`;

@@ -14,6 +14,7 @@ import {
   submitVehicle,
   toggleOnlineStatus,
   getMyStatus,
+  streamDriverEvents,
   startRun,
   updateRunLocation,
   updateRunSeats,
@@ -49,6 +50,9 @@ router.post(
 );
 
 router.patch("/toggle-online", requireApprovedDriver, toggleOnlineStatus);
+
+// Live connection (SSE): the app keeps this open to receive offers
+router.get("/stream", requireApprovedDriver, streamDriverEvents);
 
 // Live runs (declare route, share GPS, manage seats)
 router.get("/runs/active", requireApprovedDriver, getActiveRun);

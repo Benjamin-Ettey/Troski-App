@@ -1,65 +1,98 @@
-import { latLngToCell, gridDisk, cellToLatLng } from "h3-js";
+import { gridDisk, cellToLatLng } from "h3-js";
 import {
   formClusters,
   toCell,
-  DEMAND_H3_RES,
   type DemandItem,
+  type GetPath,
 } from "../matching/demand.core";
+import type { Point } from "../matching/polyline";
 
-const item = (
-  id: string,
-  lat: number,
-  lng: number,
-  destZone = "NORTH_ACC",
-  seats = 1,
-): DemandItem => ({ id, lat, lng, destZone, seats, h3: toCell(lat, lng) });
+const START: Point = { lat: 5.6, lng: -0.2 };
+const NORTH_NEAR: Point = { lat: 5.65, lng: -0.2 };
+const NORTH_FAR: Point = { lat: 5.7, lng: -0.2 };
+const EAST: Point = { lat: 5.6, lng: -0.1 };
 
-describe("Booking Phase 7 — demand clustering (H3)", () => {
-  it("forms a cluster when >= 5 passengers share an area + destination", () => {
-    const items = Array.from({ length: 5 }, (_, i) =>
-      item(`r${i}`, 5.6 + i * 0.0003, -0.2 + i * 0.0003),
+const item = (id: string, dest: Point, pickup = START, seats = 1): DemandItem => ({
+  id,
+  pickup,
+  dest,
+  seats,
+  h3: toCell(pickup.lat, pickup.lng),
+});
+const people = (n: number, prefix: string, dest: Point) =>
+  Array.from({ length: n }, (_, i) => item(`${prefix}${i}`, dest));
+
+// A dead-straight road between the two points.
+const straightRoad: GetPath = async (from, to) => [from, to];
+
+describe("Booking Phase 7 — grouping waiting passengers", () => {
+  it("groups 5 people going to the same place", async () => {
+    const clusters = await formClusters(people(5, "a", NORTH_FAR), straightRoad);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]).toMatchObject({ passengerCount: 5, totalSeats: 5 });
+  });
+
+  it("groups people who get off earlier along the same road", async () => {
+    const clusters = await formClusters(
+      [...people(4, "early", NORTH_NEAR), ...people(1, "far", NORTH_FAR)],
+      straightRoad,
     );
-    const clusters = formClusters(items);
     expect(clusters).toHaveLength(1);
     expect(clusters[0].passengerCount).toBe(5);
-    expect(clusters[0].totalSeats).toBe(5);
+    // The route runs to the furthest stop.
+    expect(clusters[0].furthestId).toBe("far0");
   });
 
-  it("does not form a cluster below the threshold", () => {
-    const items = Array.from({ length: 4 }, (_, i) =>
-      item(`r${i}`, 5.6 + i * 0.0003, -0.2 + i * 0.0003),
+  it("does not form a group below 5", async () => {
+    expect(await formClusters(people(4, "a", NORTH_FAR), straightRoad)).toEqual([]);
+  });
+
+  it("does not mix people going in different directions", async () => {
+    const waiting = [...people(3, "n", NORTH_FAR), ...people(3, "e", EAST)];
+    expect(await formClusters(waiting, straightRoad)).toEqual([]);
+  });
+
+  it("isn't blocked by one person going further on another road", async () => {
+    const farEast: Point = { lat: 5.6, lng: 0.2 };
+    const clusters = await formClusters(
+      [...people(5, "n", NORTH_FAR), ...people(1, "x", farEast)],
+      straightRoad,
     );
-    expect(formClusters(items)).toHaveLength(0);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0].requestIds).not.toContain("x0");
   });
 
-  it("does not merge passengers heading to different destinations", () => {
-    const items = [
-      ...Array.from({ length: 3 }, (_, i) =>
-        item(`a${i}`, 5.6, -0.2, "NORTH_ACC"),
-      ),
-      ...Array.from({ length: 3 }, (_, i) =>
-        item(`b${i}`, 5.6, -0.2, "EAST_ACC"),
-      ),
-    ];
-    // 3 + 3 to different zones — neither reaches 5.
-    expect(formClusters(items)).toHaveLength(0);
-  });
-
-  it("merges passengers in adjacent H3 cells (not split by a hex boundary)", () => {
-    const base = latLngToCell(5.6, -0.2, DEMAND_H3_RES);
+  it("groups people waiting in neighbouring hexagons", async () => {
+    const base = toCell(START.lat, START.lng);
     const neighbour = gridDisk(base, 1).find((c) => c !== base)!;
-    const [nLat, nLng] = cellToLatLng(neighbour);
-
-    const items = [
-      item("a1", 5.6, -0.2),
-      item("a2", 5.6001, -0.2001),
-      item("a3", 5.5999, -0.1999),
-      item("b1", nLat, nLng),
-      item("b2", nLat, nLng),
-    ];
-    // 3 in the base cell + 2 in an adjacent cell = one cluster of 5.
-    const clusters = formClusters(items);
+    const [lat, lng] = cellToLatLng(neighbour);
+    const clusters = await formClusters(
+      [
+        ...people(3, "a", NORTH_FAR),
+        item("b0", NORTH_FAR, { lat, lng }),
+        item("b1", NORTH_FAR, { lat, lng }),
+      ],
+      straightRoad,
+    );
     expect(clusters).toHaveLength(1);
     expect(clusters[0].passengerCount).toBe(5);
+  });
+
+  it("without a road, only groups people going to about the same place", async () => {
+    const noRoad: GetPath = async () => null;
+    expect(await formClusters(people(5, "a", NORTH_FAR), noRoad)).toHaveLength(1);
+    const mixed = [...people(4, "early", NORTH_NEAR), ...people(1, "far", NORTH_FAR)];
+    expect(await formClusters(mixed, noRoad)).toEqual([]);
+  });
+
+  it("doesn't pay for a road when too few people could share it", async () => {
+    let calls = 0;
+    const countingRoad: GetPath = async (from, to) => {
+      calls++;
+      return [from, to];
+    };
+    const south: Point = { lat: 5.5, lng: -0.2 };
+    await formClusters([...people(4, "n", NORTH_FAR), item("x", south)], countingRoad);
+    expect(calls).toBe(0);
   });
 });

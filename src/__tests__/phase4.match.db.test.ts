@@ -9,9 +9,8 @@ import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 
 // Passenger in Accra; destination is "Mim" (coordinates — matching is coords-only now).
 const PICKUP = { lat: 5.56, lng: -0.2 };
-// Van ~2 km north — a few minutes out, so the passenger can reach the stop in
-// time (the feasibility check rejects a van that's already on top of them).
-const VAN = { lat: 5.578, lng: -0.2 };
+// Van ~2 km south, so it reaches the passenger on its way north-west to Mim.
+const VAN = { lat: 5.542, lng: -0.2 };
 const DEST = { latitude: 6.75, longitude: -2.52 };
 
 let passengerId: any;
@@ -63,23 +62,37 @@ const matchReq = (over: Record<string, any> = {}) => ({
 });
 
 describe("Booking Phase 4 — match a ride", () => {
-  it("matches to a nearby run, reserves a seat, and creates a booking", async () => {
+  it("offers the trip to a nearby run without taking a seat yet", async () => {
     const run = await seedRun({ seats: 3 });
 
     const res = await matchRideService(passengerId, matchReq());
 
     expect(res.status).toBe(StatusCodes.CREATED);
-    expect(res.data.booking.run).toEqual(run._id);
-    expect(res.data.booking.status).toBe("accepted");
+    expect(res.data.booking.status).toBe("requested");
     expect(res.data.booking.fareEstimate).toBeGreaterThan(0);
+    // The passenger hasn't paid, so they aren't told which trotro.
+    expect(res.data.booking.run).toBeUndefined();
 
+    const booking = await Booking.findById(res.data.booking._id);
+    expect(booking?.run).toEqual(run._id);
     const updated = await DriverRun.findById(run._id);
-    expect(updated?.availableSeats).toBe(2);
+    expect(updated?.availableSeats).toBe(3);
   });
 
-  it("won't match a van that would pass before the passenger can reach the stop", async () => {
-    // Van sitting on top of the passenger — arrives in ~1 min, not catchable.
-    await seedRun({ seats: 3, lat: PICKUP.lat, lng: PICKUP.lng });
+  it("skips a nearer trotro that is going somewhere else", async () => {
+    const elsewhere = await seedRun({ lat: 5.555 });
+    await DriverRun.updateOne(
+      { _id: elsewhere._id },
+      { $set: { "destination.latitude": 5.6667, "destination.longitude": -0.0167 } },
+    );
+    const goingThere = await seedRun();
+    const res = await matchRideService(passengerId, matchReq());
+    const booking = await Booking.findById(res.data.booking._id);
+    expect(booking?.run).toEqual(goingThere._id);
+  });
+
+  it("won't match a van that has already passed the passenger", async () => {
+    await seedRun({ seats: 3, lat: 5.578, lng: PICKUP.lng });
     const res = await matchRideService(passengerId, matchReq());
     expect(res.status).toBe(StatusCodes.NOT_FOUND);
     expect(res.data.demandId).toBeDefined();

@@ -5,6 +5,7 @@ import DriverProfile from "../models/DriverProfile";
 import DriverRun from "../models/DriverRun";
 import DemandRequest from "../models/DemandRequest";
 import DemandCluster from "../models/DemandCluster";
+import Booking from "../models/Booking";
 import {
   recordDemand,
   runClustering,
@@ -32,8 +33,10 @@ afterEach(async () => {
 });
 
 // Record `n` unmet requests from the same area to the same destination.
+let riderSeq = 0;
 const seedDemand = async (n: number) => {
-  for (let i = 0; i < n; i++) {
+  for (let k = 0; k < n; k++) {
+    const i = riderSeq++ % 50; // unique people, all within the same area
     const passenger = await User.create({
       name: `Rider ${i}`, email: `rider${i}@example.com`,
       phoneNumber: `+2332400000${20 + i}`, role: "passenger",
@@ -117,6 +120,36 @@ describe("Phase 7 — driver sees + accepts demand", () => {
     const cluster = await DemandCluster.findById(clusterId);
     expect(cluster?.status).toBe("accepted");
     expect(await DemandRequest.countDocuments({ status: "served" })).toBe(5);
+  });
+
+  it("won't reroute a driver whose passengers would miss their stops", async () => {
+    await seedDemand(5);
+    await runClustering();
+    const cluster = await DemandCluster.findOne({});
+    const { driverUserId, run } = await makeDriverWithRun();
+    const rider = await User.findOne({ role: "passenger" });
+    const onBoard = await Booking.create({
+      passenger: rider!._id, run: run._id, driver: run.driver, status: "in_progress",
+      pickup: { latitude: ORIGIN.lat, longitude: ORIGIN.lng },
+      destination: { latitude: 5.55, longitude: -0.22 }, // the other way
+      distanceKm: 6, fareEstimate: 7,
+    });
+
+    const refused = await acceptDemandService(driverUserId, String(cluster!._id));
+    expect(refused.status).toBe(StatusCodes.CONFLICT);
+    expect((await DemandCluster.findById(cluster!._id))?.status).toBe("open");
+    expect((await DriverRun.findById(run._id))?.destination?.latitude).toBe(5.55);
+
+    // Once that passenger is dropped off, the driver can take the group.
+    await Booking.updateOne({ _id: onBoard._id }, { $set: { status: "completed" } });
+    const accepted = await acceptDemandService(driverUserId, String(cluster!._id));
+    expect(accepted.status).toBe(StatusCodes.OK);
+  });
+
+  it("puts nobody in two groups when grouping runs twice at once", async () => {
+    await seedDemand(5);
+    await Promise.all([runClustering(), runClustering()]);
+    expect(await DemandCluster.countDocuments()).toBeLessThanOrEqual(1);
   });
 
   it("rejects a second driver accepting the same cluster", async () => {

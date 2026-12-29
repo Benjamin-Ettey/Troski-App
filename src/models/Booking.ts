@@ -37,6 +37,16 @@ const BookingSchema = new mongoose.Schema(
       index: true,
     },
 
+    // When the current driver was offered this trip; they have 30s to answer.
+    offeredAt: { type: Date },
+
+    // Drivers who said no or didn't answer, so we don't offer it to them again.
+    // Hidden by default so passengers never receive it.
+    declinedBy: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: "DriverProfile" }],
+      select: false,
+    },
+
     pickup: { type: LocationSchema, required: true },
     destination: { type: LocationSchema, required: true },
 

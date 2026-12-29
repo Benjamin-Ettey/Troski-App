@@ -66,6 +66,7 @@ beforeEach(async () => {
     seatsRequested: 1,
     fareEstimate: 7,
     status: "accepted",
+    paymentStatus: "escrow_held",
   });
   bookingId = booking._id;
 });

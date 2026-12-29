@@ -338,6 +338,7 @@ The supplied driver router shows these route suffixes. Confirm the actual mount 
 | Method | Path suffix | Purpose |
 |---|---|---|
 | `GET` | `/status` | Driver status |
+| `GET` | `/stream` | Driver's live connection (SSE), see 19.1 |
 | `POST` | `/kyc` | Driver KYC submission |
 | `POST` | `/vehicle` | Vehicle/document submission |
 | `PATCH` | `/toggle-online` | Online status |
@@ -459,7 +460,7 @@ Run separate requests for:
 Precondition: Driver A and Driver B have fresh active runs with sufficient seats and a compatible route. Driver A should rank first.
 
 1. Ensure Passenger A has no active booking.
-2. Connect Driver A to the driver SSE offer channel using the actual real-time connection method.
+2. Connect Driver A to the live connection: `GET /api/v1/driver/stream`.
 3. Call `PATCH /api/v1/bookings/match` as Passenger A with pickup, destination, seats and `paymentMethod: "momo"`.
 4. Save the booking ID returned by the API.
 5. Inspect the booking document in MongoDB.
@@ -511,7 +512,7 @@ Passenger B attempts to retrieve Passenger A's booking or demand request.
 
 ## 10. Test 5 — Driver decline and automatic next-best matching
 
-This test requires at least two viable drivers and a coherent `match.service.ts` that exports `findNextBestDriver` and `bookingDeclinesCache` as imported by the updated booking service.
+This test requires at least two viable drivers. `declineBookingService()` records the driver on the booking and calls `offerToNextDriver()` in `match.service.ts`.
 
 ### Steps
 
@@ -528,15 +529,18 @@ This test requires at least two viable drivers and a coherent `match.service.ts`
 
 ### Expected results
 
-- Declining driver is excluded from subsequent matching attempts in the same running application process.
+- A driver who declined, or didn't answer within 30 seconds, is never offered the same booking again.
+- The passenger receives `trying_next_driver` while the search continues, or `booking_declined` if nobody is left.
 - The booking remains the same record during reassignment; no duplicate booking is created.
 - Only one driver is assigned at a time.
 - If no viable drivers remain, booking becomes `no_drivers`, `driver` and `run` are cleared, and passenger is notified.
 - No seats are reserved merely because an offer is sent or declined.
 
-### Important limitation
+### If the driver doesn't answer
 
-The decline tracking shown in the later duplicate `match.service.ts` is an in-memory `Map`. Restart the API and repeat a decline scenario as a resilience test: the cache is lost. Also consider a multi-instance test if you run more than one API process. A durable attempted-driver list is required before relying on decline exclusion in production.
+Each driver has 30 seconds. The server checks every 5 seconds, so an unanswered offer moves on after 30 to 35 seconds. The driver who missed it receives `offer_expired`, and accepting it afterwards returns a conflict.
+
+Both kinds of driver are saved on the booking (`declinedBy`), so this survives restarts and works with several API processes.
 
 ---
 
@@ -939,7 +943,7 @@ This is a separate flow from an individual booking match.
 
 ### 18.2 Demand clustering
 
-1. Create at least five pending demand requests that satisfy the clustering rules (same/compatible origin cell and destination zone, within the demand time window).
+1. Create at least five pending demand requests from the same or touching origin cells, within the demand time window. Their destinations don't have to match: each must lie along the road to whoever is going furthest (within `MATCH_DEST_CORRIDOR_KM`, default 1.5 km).
 2. Run `runClustering()` or wait for the demand scheduler.
 3. Inspect the created `DemandCluster` and linked `DemandRequest` documents.
 
@@ -957,7 +961,7 @@ This is a separate flow from an individual booking match.
 1. Driver accepts an open cluster through `POST <DRIVER_BASE>/demand/:id/accept`.
 2. Inspect cluster, run and linked demand requests.
 
-**Expected:** Cluster becomes `accepted`, driver/run references are set, run destination/route is updated when Maps routing succeeds, and requests become `served` with `demand_matched` notifications.
+**Expected:** Cluster becomes `accepted`, driver/run references are set, run destination and route are updated, and requests become `served` with `demand_matched` notifications. If the driver already has passengers whose stops aren't on the new route, the response is a conflict and nothing changes.
 
 ### 18.5 Duplicate demand acceptance
 
@@ -990,6 +994,19 @@ Also verify:
 - A booking does not receive another booking's location because IDs/channels are mixed up.
 - Closing the SSE connection stops further delivery to that connection.
 - `ride_unlocked` causes the client to re-fetch permitted ride details; it must not itself contain unnecessary sensitive information.
+
+### 19.1 The driver's live connection
+
+`GET /api/v1/driver/stream`, with the driver's normal `Authorization: Bearer` token. The driver and their vehicle must be approved. Keep it open while the driver is online and reconnect if it drops; an offer still waiting for an answer is sent again on reconnecting, so ignore a `bookingId` already on screen.
+
+| Event | Meaning | Data |
+|---|---|---|
+| `new_booking_offer` | A passenger wants a ride | `bookingId`, `pickupPoint`, `readyInMinutes`, `waitMinutes`, `expiresAt` |
+| `offer_expired` | The 30 seconds ran out; remove the offer | `bookingId` |
+| `booking_cancelled` | The booking was cancelled | `bookingId`, and `cancelledBy` or `reason: "payment_timeout"` |
+| `high_demand_alert` | A group of passengers is waiting nearby | See `GET /api/v1/driver/demand` |
+
+The passenger also receives `trying_next_driver` and `booking_cancelled` on `GET /api/v1/bookings/:id/track`.
 
 ---
 
@@ -1176,3 +1193,57 @@ Run the test plan in layers:
 5. **Failure paths last:** no driver, decline exhaustion, payment timeout, provider error, late payment, cancellation, refund, stale run and demand clustering.
 
 Only move to real-money pilot testing after the privacy tests, late-payment tests, transaction cleanup, payment verification retry, refund reconciliation and ledger integrity checks all pass.
+
+---
+
+## 26. Where Troski relies on Google
+
+Use this list if you ever replace Google with another provider. Every map request goes through one file, `src/matching/maps.service.ts`, so most of the change happens there.
+
+### 26.1 Google Maps (Routes API)
+
+| Used for | File → function | Traffic-aware? | If Google fails |
+|---|---|---|---|
+| Road distance for the fare (estimate and booking) | `src/matching/fareQuote.service.ts` → `measure` | No | Straight-line distance |
+| Trotro's route when a run starts | `src/services/driver/run.service.ts` → `startRunService` | Yes | No route saved, so only passengers going near the final stop are matched |
+| Grouping waiting passengers along one road | `src/matching/demand.service.ts` → `getPath` | No | Only groups people going to about the same place |
+| New route when a driver accepts a group | `src/matching/demand.service.ts` → `acceptDemandService` | No | Same as "no route saved" |
+| Live arrival time for the passenger | `src/booking/tracking.service.ts` → `refreshGoogleEta` | Yes | Straight-line guess at 25 km/h |
+
+Traffic-aware requests are billed at a higher rate: $10 per 1,000 after 5,000 free a month, against $5 per 1,000 after 10,000 free (checked December 2026).
+
+**These use the saved route but don't call Google:** `src/matching/routeFit.ts` ("is this trotro going my way?") and `src/matching/polyline.ts`.
+
+**Written but not used by the app:** `geocodeAddress`, `reverseGeocode` and `computeRouteMatrix` in `maps.service.ts`. Only the manual script `scripts/maps-check.ts` uses `geocodeAddress`.
+
+**Settings:** `GOOGLE_MAPS_API_KEY` in `.env`, with the Routes API enabled in Google Cloud (and the Geocoding API to run the manual script).
+
+### 26.2 Changing the map provider
+
+1. In `src/matching/maps.service.ts`, rewrite the insides of `computeRoute`. The app needs `getRoadDistance` and `getDirections` to keep returning:
+   - `distanceKm` in kilometres and `durationMin` in minutes.
+   - `polyline` in Google's encoded format with 5 decimal places. Mapbox and OSRM can also return this. If the new provider uses another format, convert it with `encodePolyline` from `polyline.ts`; otherwise passengers will be matched to the wrong trotros.
+2. Keep supporting the options `traffic` (use live traffic) and `via` (places the route must pass through).
+3. Keep throwing an error when a request fails. The fallbacks in the table depend on it.
+4. Replace `GOOGLE_MAPS_API_KEY` in `.env`, `maps.service.ts`, `scripts/maps-check.ts` and `src/__tests__/phase2.maps.test.ts`.
+5. Update the fake Google replies in `src/__tests__/phase2.maps.test.ts` and `src/__tests__/fare.zones.test.ts`.
+6. Live tracking events send `etaSource: "google"` to the passenger app. Rename it only together with the app.
+
+### 26.3 Sign in with Google
+
+This is separate from maps, and replacing one doesn't affect the other.
+
+| Part | File |
+|---|---|
+| Checks the Google token | `src/services/auth/google/googleAuth.service.ts` |
+| Route `POST /api/v1/auth/google` | `src/routes/auth.routes.ts`, `src/controllers/auth.controller.ts` |
+| Request validation (`idToken`) | `src/validators/auth.validator.ts` |
+| Saved on the user (`googleId`, `authProvider`) | `src/models/User.ts` |
+| "Already linked" error message | `src/middleware/errorHandler.middleware.ts` |
+| Package | `google-auth-library` in `package.json` |
+
+**Settings:** `GOOGLE_CLIENT_ID` in `.env`. **It must be set:** without it, the app accepts Google tokens issued for other apps.
+
+### 26.4 Not Google
+
+Pricing zones (`src/data/zoneBoundaries.ts`), finding nearby trotros (MongoDB or Redis), the hexagon grid for grouping (`h3-js`), email, SMS and payments don't use Google.

@@ -196,7 +196,9 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       };
     }
 
-    const booking = await Booking.findById(claimed.booking);
+    // Read inside the transaction below: the booking may have been cancelled while
+    // we were waiting for Paystack, and then this money must go back.
+    let bookingStatus: string | undefined;
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
@@ -239,11 +241,12 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
           { session },
         );
 
-        await Booking.updateOne(
+        const paid = await Booking.findOneAndUpdate(
           { _id: claimed.booking },
           { $set: { paymentStatus: "escrow_held" } },
-          { session },
+          { session, returnDocument: "after" },
         );
+        bookingStatus = paid?.status;
       });
     } catch (err) {
       await PaymentTransaction.updateOne(
@@ -255,25 +258,25 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       session.endSession();
     }
 
+    const terminalStatuses = ["cancelled", "no_drivers", "expired"];
+    if (bookingStatus && terminalStatuses.includes(bookingStatus)) {
+      console.warn(
+        `Late payment detected for ${bookingStatus} booking ${claimed.booking}. Triggering auto-refund.`,
+      );
+      await refundForBooking(String(claimed.booking));
+
+      return {
+        status: StatusCodes.OK,
+        message: `Payment received but booking was already ${bookingStatus}. A refund has been automatically initiated.`,
+        data: { reference, escrowStatus: "refunded", amount: claimed.amount },
+      };
+    }
+
     // NOTIFY: Broadcast the unlock event to trigger a data refetch on the client
     if (claimed.booking) {
       publish(bookingChannel(String(claimed.booking)), "ride_unlocked", {
         bookingId: claimed.booking,
       });
-    }
-
-    const terminalStatuses = ["cancelled", "no_drivers", "expired"];
-    if (booking && terminalStatuses.includes(booking.status as string)) {
-      console.warn(
-        `Late payment detected for ${booking.status} booking ${booking._id}. Triggering auto-refund.`,
-      );
-      await refundForBooking(String(booking._id));
-
-      return {
-        status: StatusCodes.OK,
-        message: `Payment received but booking was already ${booking.status}. A refund has been automatically initiated.`,
-        data: { reference, escrowStatus: "refunded", amount: claimed.amount },
-      };
     }
 
     return {

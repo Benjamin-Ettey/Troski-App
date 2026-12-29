@@ -37,6 +37,13 @@ export type RouteResult = {
   durationMin: number;
 };
 
+export type RouteOptions = {
+  /** Include live traffic. Costs more, so turn off when only the road matters. */
+  traffic?: boolean;
+  /** Places the route must pass through on the way. */
+  via?: LatLng[];
+};
+
 export type MatrixCell = {
   originIndex: number;
   destinationIndex: number;
@@ -114,6 +121,7 @@ export const createMapsService = (opts: {
     origin: LatLng,
     destination: LatLng,
     travelMode = "DRIVE",
+    { traffic = true, via = [] }: RouteOptions = {},
   ): Promise<RouteResult> => {
     requireKey();
     const res = await doFetch(ROUTES_URL, {
@@ -127,10 +135,13 @@ export const createMapsService = (opts: {
       body: JSON.stringify({
         origin: waypoint(origin),
         destination: waypoint(destination),
+        ...(via.length ? { intermediates: via.map(waypoint) } : {}),
         travelMode,
-        // Live-traffic-aware ETA for driving (ignored for walking).
+        // Live-traffic-aware ETA for driving (ignored for walking). Google bills
+        // traffic-aware requests at a higher rate, so turn it off when only the
+        // distance matters.
         ...(travelMode === "DRIVE"
-          ? { routingPreference: "TRAFFIC_AWARE" }
+          ? { routingPreference: traffic ? "TRAFFIC_AWARE" : "TRAFFIC_UNAWARE" }
           : {}),
       }),
     });
@@ -152,8 +163,9 @@ export const createMapsService = (opts: {
   const getRoadDistance = async (
     origin: LatLng,
     destination: LatLng,
+    opts: RouteOptions = {},
   ): Promise<DistanceResult> => {
-    const r = await computeRoute(origin, destination);
+    const r = await computeRoute(origin, destination, "DRIVE", opts);
     return {
       distanceKm: r.distanceKm,
       durationMin: r.durationMin,
@@ -166,7 +178,8 @@ export const createMapsService = (opts: {
   const getDirections = (
     origin: LatLng,
     destination: LatLng,
-  ): Promise<RouteResult> => computeRoute(origin, destination);
+    opts: RouteOptions = {},
+  ): Promise<RouteResult> => computeRoute(origin, destination, "DRIVE", opts);
 
   const computeRouteMatrix = async (
     origins: LatLng[],

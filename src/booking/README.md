@@ -8,7 +8,8 @@ The ride lifecycle — from a passenger's request to the trip ending and money s
 
 | File | What it does |
 |---|---|
-| **`booking.service.ts`** | The booking service layer: `estimateFareService`, `acceptBookingService`, `declineBookingService`, `updateBookingStatusService` (arrived → in_progress → completed), `cancelBookingService`, `getMyBookingsService`, `getBookingByIdService`, `getBookingRideDetailsService`, plus helpers `canAccessRideDetails`, `maskSensitiveBooking`, and `expireStaleRequests`. |
+| **`booking.service.ts`** | The booking service layer: `estimateFareService`, `acceptBookingService`, `declineBookingService`, `updateBookingStatusService` (arrived → in_progress → completed), `cancelBookingService`, `getMyBookingsService`, `getBookingByIdService`, `getBookingRideDetailsService`, plus helpers `maskSensitiveBooking`, `expireStaleRequests`, `expireUnansweredOffers` (30s without an answer → next driver) and `expireUnpaidBookings`. |
+| **`access.ts`** | `canAccessRideDetails` — the one rule for who may see the driver, vehicle and live location: only a passenger who has paid. |
 | **`lifecycle.service.ts`** | Trip resolution + money settlement: `completeBooking` (settle fare → driver wallet, free seat, notify), `expireBooking` (never-boarded → refund), `returnSeatToRun`, `resolveRunBookings` (what happens to a run's bookings when it ends). |
 | **`tracking.service.ts`** | `broadcastRunLocation` — on each driver GPS tick, streams `van_location` to the passenger, fires the one-time `head_to_pickup` alert, and **geofence-auto-completes** the trip when the van reaches the destination. |
 
@@ -37,10 +38,10 @@ The ride lifecycle — from a passenger's request to the trip ending and money s
 - `src/types/booking.types.ts` — `BookingStatus`, `PaymentMethod`, `PaymentStatus`, `CancelledBy`, `LocationPoint`.
 
 **Background job**
-- `src/jobs/booking.scheduler.ts` — `startBookingScheduler` (periodic sweeps, e.g. `expireStaleRequests`).
+- `src/jobs/booking.scheduler.ts` — `startBookingScheduler` (old and unpaid bookings every minute, unanswered offers every 5 seconds).
 
 **Realtime**
-- `src/services/realtime/sse.ts` — `bookingChannel`, `subscribe`/`publish`/`sendTo`; the passenger tracking stream (+ optional Redis backplane in `redis.ts`).
+- `src/services/realtime/sse.ts` — `bookingChannel`, `subscribe`/`publish`/`sendTo`; the passenger tracking stream and the driver's stream (`driverChannel`, opened by `GET /driver/stream` in `driver.controller.ts`) (+ optional Redis backplane in `redis.ts`).
 
 **Cross-system boundaries**
 - **Matching** (`src/matching/`) produces the Booking (`match.service.matchRideService`) and the supply query (`services/driver/run.service.findNearbyRuns`).

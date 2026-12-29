@@ -11,32 +11,32 @@ Everything that decides **which trotro a passenger gets, where they board it, an
 
 | File | What it does |
 |---|---|
-| **`match.service.ts`** | The matcher. `matchRideService` orchestrates the whole primary flow. Also exports the pure, unit-tested rules: `assessCorridor` (does the route pass the destination, is it ahead, has the van not already passed the pickup) and `assessTiming` (`readyIn = walk + buffer`; feasible iff the passenger reaches the stop before the van **and** the wait isn't too long). |
+| **`match.service.ts`** | The matcher. `matchRideService` runs the whole primary flow; `pickBestRun` takes the nearest trotro going the passenger's way; `offerToNextDriver` moves a declined booking to the next one. `assessTiming` checks the passenger can be ready in time. |
+| **`routeFit.ts`** | `servesRider` — is this trotro going my way? Pickup and stop must be near the route, in the right order, and not already passed. Without a saved route, only the final stop's surroundings count. |
 | **`maps.service.ts`** | Google Maps access — **Routes API** (`computeRoute`/`getRoadDistance`/`getDirections`, traffic-aware driving ETA + walking ETA) and **Geocoding API** (`geocodeAddress`/`reverseGeocode`). DI factory `createMapsService({apiKey, fetchFn})`; default `mapsService` singleton. Throws `MapsError` without a key so callers fall back. |
 | **`fare.service.ts`** | `calculateRouteFare` — zone-based fare (base + per-km + surcharges + platform fee + commission split into driver/platform). Pure. |
-| **`locationLookup.ts`** | Place resolution: `resolvePlace` (coords **or** town name → exact point + pricing zone), `nearestTown`, `resolveTown`, `haversineKm`. Backs the "pricing zone for any GPS point" bridge and keyless fallbacks. |
+| **`fareQuote.service.ts`** | `quoteFare` — the one place a trip is priced, used by both the estimate and the booking. Resolves zones, gets the Google road distance (straight-line if Google fails or takes over 3s), and remembers the distance for 15 min so both show the same price. |
+| **`zoneResolver.ts`** | `resolveZone(lat, lng)` — which pricing zone a point is in, using the shapes in `src/data/zoneBoundaries.ts`. Offline. Outside every shape = `REGIONAL_RURAL`. |
+| **`locationLookup.ts`** | `haversineKm` — straight-line distance between two points. |
 | **`polyline.ts`** | Route geometry: `decodePolyline`/`encodePolyline` (Google's encoded-polyline format), `nearestPointOnPath` (true segment projection — the pickup point on the route). |
 | **`demand.service.ts`** | The secondary flow: `recordDemand`, `runClustering` (forms clusters), `listDemandForDriverService`, `acceptDemandService` (redirects a driver's run to serve a cluster). |
-| **`demand.core.ts`** | Pure H3 clustering: `formClusters` buckets unmet demand by destination + hex cell (merging adjacent cells), emits a cluster at `MIN_CLUSTER` (5). |
+| **`demand.core.ts`** | `formClusters` — groups 5+ people waiting near each other (H3 cells) whose stops all lie along the road to whoever is going furthest. |
 
 ## End-to-end flow (primary match)
 
 ```
 matchRideService(passenger pickup + destination)
-  1. resolvePlace(destination)                         # locationLookup — coords/town → zone
-  2. findNearbyRuns(pickup)                             # ../services/driver/run.service (SUPPLY)
-  3. for each candidate van:
-       servesCorridor()  -> assessCorridor(polyline)    # match.service + polyline — route passes dest, ahead, not passed
-       pickup point = nearestPointOnPath(route)          # polyline
-       vanEta  = maps road distance (traffic-aware)      # maps.service
-       walkEta = maps walking distance                   # maps.service
-       assessTiming(walkEta, vanEta)                      # match.service — catchable?
-  4. keep feasible vans, rank by soonest-catchable
-  5. reserve a seat atomically ($inc on the run)         # DriverRun model
-  6. calculateRouteFare(pickupZone→destZone, distance)  # fare.service
-  7. create Booking (status "accepted" + pickupPoint + walk/wait/ETA)
-  8. if nothing workable -> recordDemand + runClustering # demand.service (SECONDARY)
+  1. findNearbyRuns(pickup)                  # ../services/driver/run.service (SUPPLY)
+  2. pickBestRun: nearest first, take the first that
+       assessTiming()   -> can be caught      # match.service
+       servesRider()    -> is going their way  # routeFit
+  3. quoteFare(pickup, destination, seats)   # fareQuote.service
+  4. create Booking (status "requested") + send the driver the offer
+  5. driver declines, or 30s pass -> offerToNextDriver()  # same booking, next trotro
+  6. nothing fits    -> recordDemand + runClustering   # demand.service (SECONDARY)
 ```
+
+Seats are taken when a driver accepts, not when the trip is offered.
 
 ## Related pieces that live **outside** this folder (and why)
 
@@ -47,7 +47,7 @@ The matcher touches these, but they belong to other domains — so they stay put
 - **Trip completion/expiry — `src/services/booking/lifecycle.service.ts`** — seat return, escrow release/refund on trip end.
 - **Demand scheduler — `src/jobs/demand.scheduler.ts`** — the cron that periodically runs `runClustering` (schedulers live in `jobs/`).
 - **Realtime infra — `src/services/realtime/`** — `sse.ts` (passenger/demand event streams) and `redis.ts` (optional backplane + **Redis GEO** fast path for `findNearbyRuns`).
-- **Data — `src/data/`** — `zonesConfig.ts` (fare zones) and `ghanaTownCoordinatesData.ts` (town → zone/coords, used by `locationLookup`).
+- **Data — `src/data/`** — `zonesConfig.ts` (zone prices), `zoneBoundaries.ts` (zone shapes — **draft, needs a local check**) and `ghanaTownCoordinatesData.ts` (town → zone/coords, used by `locationLookup`).
 - **Models — `src/models/`** — `DriverRun`, `Booking`, `DemandRequest`, `DemandCluster`.
 - **Entry points** — `POST /api/v1/bookings/match` (controller `controllers/booking.controller.ts`); driver demand at `GET/POST /api/v1/driver/demand*` (controller `controllers/driver.controller.ts`).
 
@@ -56,12 +56,12 @@ The matcher touches these, but they belong to other domains — so they stay put
 | Var | Default | Meaning |
 |---|---|---|
 | `MATCH_READY_BUFFER_MIN` | 2 | Safety buffer added to the passenger's walk time |
-| `MATCH_MAX_WAIT_MIN` | 10 | Longest acceptable wait at the stop |
-| `MATCH_DEST_CORRIDOR_KM` | 1.5 | How far off the route the destination may be |
+| `MATCH_MAX_WAIT_MIN` | 15 | Longest acceptable wait at the stop |
+| `MATCH_DEST_CORRIDOR_KM` | 1.5 | How far off the route a pickup or stop may be |
 | `GOOGLE_MAPS_API_KEY` | — | Routes + Geocoding; without it, straight-line fallbacks |
 | `REDIS_URL` | — | Enables the SSE backplane + Redis GEO |
 
 ## Tests
 
-Offline (no DB/network): `match.timing`, `match.corridor`, `phase4.polyline`, `flexible-location`, `phase7.demand.test`, `phase2.maps`.
-DB-integration (needs Mongo): `phase4.match.db`, `phase7.demand.db`.
+Offline (no DB/network): `fare.zones`, `match.timing`, `match.routeFit`, `phase4.polyline`, `phase7.demand.test`, `phase2.maps`.
+DB-integration (needs Mongo): `booking.offers.db`, `phase4.match.db`, `phase7.demand.db`.

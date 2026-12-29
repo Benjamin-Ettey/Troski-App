@@ -70,7 +70,7 @@ beforeEach(async () => {
     distanceKm: 12,
     seatsRequested: 1,
     fareEstimate: 7,
-    status: "in_progress",
+    status: "accepted", // passengers can only pay once a driver has accepted
   });
   bookingId = booking._id;
 });

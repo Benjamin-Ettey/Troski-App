@@ -17,15 +17,20 @@ export const returnSeatToRun = async (
   seats: number,
 ): Promise<void> => {
   if (!runId || !seats) return;
-  await DriverRun.updateOne({ _id: runId }, [
-    {
-      $set: {
-        availableSeats: {
-          $min: ["$totalSeats", { $add: ["$availableSeats", seats] }],
+  await DriverRun.updateOne(
+    { _id: runId },
+    [
+      {
+        $set: {
+          availableSeats: {
+            $min: ["$totalSeats", { $add: ["$availableSeats", seats] }],
+          },
         },
       },
-    },
-  ]);
+    ],
+    // Mongoose 9 rejects updates written as a list without this.
+    { updatePipeline: true },
+  );
 };
 
 export const completeBooking = async (bookingId: string): Promise<boolean> => {
@@ -40,7 +45,7 @@ export const completeBooking = async (bookingId: string): Promise<boolean> => {
         },
       },
     ],
-    { new: true },
+    { new: true, updatePipeline: true },
   );
   if (!booking) return false;
 

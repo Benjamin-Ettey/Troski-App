@@ -2,6 +2,10 @@ import { Request, Response } from "express";
 import * as driverService from "../services/driver/driver.service";
 import * as runService from "../services/driver/run.service";
 import * as demandService from "../matching/demand.service";
+import { offerDetails } from "../matching/match.service";
+import { subscribe, sendTo, driverChannel } from "../services/realtime/sse";
+import Booking from "../models/Booking";
+import DriverProfile from "../models/DriverProfile";
 
 export const submitKyc = async (req: Request, res: Response): Promise<void> => {
   const files = req.files as { [fieldname: string]: Express.Multer.File[] };
@@ -54,6 +58,22 @@ export const getMyStatus = async (
   res
     .status(result.status)
     .json({ message: result.message, data: result.data });
+};
+
+/** The driver app's live connection: offers, cancellations and demand alerts. */
+export const streamDriverEvents = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const profile = await DriverProfile.findOne({ user: req.user!._id });
+  const driver = profile!._id; // requireApprovedDriver already checked it exists
+
+  subscribe(driverChannel(driver), res);
+
+  // Resend an offer still waiting for an answer, in case the connection dropped.
+  const waiting = await Booking.find({ driver, status: "requested" });
+  for (const booking of waiting)
+    sendTo(res, "new_booking_offer", offerDetails(booking));
 };
 
 export const startRun = async (req: Request, res: Response): Promise<void> => {

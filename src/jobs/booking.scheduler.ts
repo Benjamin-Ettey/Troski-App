@@ -1,8 +1,13 @@
 import cron from "node-cron";
-import { expireStaleRequests } from "../booking/booking.service";
+import {
+  expireStaleRequests,
+  expireUnansweredOffers,
+  expireUnpaidBookings,
+} from "../booking/booking.service";
 import { runSingleton } from "../services/scheduler/leaderLock";
 
 const LOCK_TTL_MS = 60 * 1000; // 1 minute
+const OFFER_CHECK_SCHEDULE = "*/5 * * * * *"; // every 5 seconds
 
 let started = false;
 let running = false;
@@ -25,6 +30,7 @@ export const startBookingScheduler = (): void => {
       // Prevents multiple pods/instances from expiring bookings simultaneously
       await runSingleton("booking-stale-expiry", LOCK_TTL_MS, async () => {
         await expireStaleRequests();
+        await expireUnpaidBookings();
       });
     } catch (err) {
       console.error("[booking] stale request expiry failed", err);
@@ -32,6 +38,20 @@ export const startBookingScheduler = (): void => {
       running = false;
     }
   });
+
+  // No leader lock needed: each hand-over is a single database step that only one
+  // instance can win.
+  cron.schedule(
+    OFFER_CHECK_SCHEDULE,
+    async () => {
+      try {
+        await expireUnansweredOffers();
+      } catch (err) {
+        console.error("[booking] unanswered offer check failed", err);
+      }
+    },
+    { noOverlap: true },
+  );
 
   started = true;
   console.log(`[booking] stale request expiry scheduler started (${schedule})`);
