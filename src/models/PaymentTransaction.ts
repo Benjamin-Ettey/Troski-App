@@ -54,8 +54,6 @@ const PaymentTransactionSchema = new mongoose.Schema(
         "released",
         "refunding",
         "refunded",
-        "penalizing",
-        "penalty_applied",
       ],
       default: "none",
     },
@@ -65,6 +63,34 @@ const PaymentTransactionSchema = new mongoose.Schema(
       gatewayResponse: { type: String },
       paidAt: { type: String },
       customerEmail: { type: String },
+      fees: { type: Number }, // what Paystack charged us, in GHS
+    },
+
+    // Set once the money has to go back to the passenger.
+    refund: {
+      type: new mongoose.Schema(
+        {
+          amount: { type: Number, required: true }, // what the passenger gets
+          charge: { type: Number, default: 0 }, // Paystack's charge, if they cover it
+          penalty: { type: Number, default: 0 }, // late-cancellation fee
+          status: {
+            type: String,
+            enum: [
+              "queued", // waiting to be sent to Paystack
+              "sending",
+              "requested", // Paystack has it, not confirmed yet
+              "processed", // Paystack sent the money
+              "needs_attention", // a person has to sort it out
+            ],
+          },
+          paystackId: { type: Number },
+          attempts: { type: Number, default: 0 },
+          requestedAt: { type: Date },
+          nextActionAt: { type: Date },
+          lastError: { type: String },
+        },
+        { _id: false },
+      ),
     },
 
     // Links to the ledger posting that placed these funds into escrow.

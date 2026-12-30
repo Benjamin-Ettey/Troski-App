@@ -14,4 +14,8 @@ export const PAID_STATUSES: PaymentStatus[] = ["escrow_held", "released"];
 export const isPaid = (booking: { paymentStatus?: string | null }): boolean =>
   PAID_STATUSES.includes(booking.paymentStatus as PaymentStatus);
 
-export const canAccessRideDetails = isPaid;
+/** Paid, and a driver has accepted (not true while we look for a new driver). */
+export const canAccessRideDetails = (booking: {
+  paymentStatus?: string | null;
+  status?: string | null;
+}): boolean => isPaid(booking) && booking.status !== "requested";

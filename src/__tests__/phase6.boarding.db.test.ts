@@ -111,7 +111,7 @@ describe("Phase 6 — geofence auto-complete", () => {
 });
 
 describe("Phase 6 — run-end resolution", () => {
-  it("completes in-progress and expires never-boarded bookings when the driver ends the run", async () => {
+  it("completes in-progress trips and looks for another driver for those waiting when the driver ends the run", async () => {
     const driverUser = await User.create({
       name: "Kofi", email: "driver@example.com", phoneNumber: "+233240000099",
       role: "driver", pinHash: "1234", phoneVerified: true,
@@ -130,7 +130,8 @@ describe("Phase 6 — run-end resolution", () => {
     expect(res.status).toBe(StatusCodes.OK);
 
     expect((await Booking.findById(riding._id))?.status).toBe("completed");
-    expect((await Booking.findById(waiting._id))?.status).toBe("expired");
+    // Nobody else is driving in this test, so the search ends without a driver.
+    expect((await Booking.findById(waiting._id))?.status).toBe("no_drivers");
     // Both seats returned.
     expect((await DriverRun.findById(run._id))?.availableSeats).toBe(4);
   });

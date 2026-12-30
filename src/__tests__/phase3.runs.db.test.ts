@@ -167,7 +167,7 @@ describe("Booking Phase 3 — nearby search (2dsphere)", () => {
       availableSeats: 3,
       totalSeats: 4,
       status: "active",
-      lastLocationAt: new Date(Date.now() - 5 * 60 * 1000),
+      lastLocationAt: new Date(Date.now() - 16 * 60 * 1000),
     });
 
     const runs = await findNearbyRuns({

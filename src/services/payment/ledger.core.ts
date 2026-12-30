@@ -12,6 +12,7 @@ export type EntryInput = {
 // System (chart-of-accounts) accounts and their types.
 export const SYSTEM_ACCOUNTS: Record<string, AccountType> = {
   escrow: "liability", // passenger funds held in transit
+  refunds_payable: "liability", // owed to passengers until Paystack confirms
   platform_revenue: "revenue", // Troski commission + platform fee
   gateway: "asset", // money physically at Paystack
 };

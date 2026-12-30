@@ -37,6 +37,9 @@ const BookingSchema = new mongoose.Schema(
       index: true,
     },
 
+    // When we started looking for a driver, again if one drops out.
+    requestedAt: { type: Date, default: Date.now },
+
     // When the current driver was offered this trip; they have 30s to answer.
     offeredAt: { type: Date },
 
@@ -98,7 +101,14 @@ const BookingSchema = new mongoose.Schema(
 
     paymentStatus: {
       type: String,
-      enum: ["pending", "escrow_held", "released", "refunded", "failed"],
+      enum: [
+        "pending",
+        "escrow_held",
+        "released",
+        "refunding",
+        "refunded",
+        "failed",
+      ],
       default: "pending",
     },
 

@@ -31,6 +31,7 @@ describe("ride details stay hidden until the passenger pays", () => {
   it.each([
     ["pending", false],
     ["failed", false],
+    ["refunding", false],
     ["refunded", false],
     ["escrow_held", true],
     ["released", true],

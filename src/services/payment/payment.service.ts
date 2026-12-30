@@ -8,39 +8,20 @@ import WebhookEvent from "../../models/WebhookEvent";
 import { ServiceResponse } from "../../types/response.types";
 import { postTransaction } from "./ledger.service";
 import { driverWalletKey } from "./ledger.core";
-import { calculateRouteFare } from "../../matching/fare.service";
-import zonesConfig from "../../data/zonesConfig";
+import { splitEarnings } from "./earnings";
+import { createRefundService, ENDED_WITHOUT_TRIP } from "./refund.service";
 import { paystackService, type PaystackService } from "./paystack.service";
 import { publish, bookingChannel } from "../realtime/sse";
 
-const round2 = (n: number): number => Math.round(n * 100) / 100;
-
-export const splitEarnings = (
-  heldAmount: number,
-  pickupZone: string,
-  dropoffZone: string,
-  distanceInKm: number,
-  seats: number,
-): { driverShare: number; platformShare: number } => {
-  const fare = calculateRouteFare({
-    pickupZone,
-    dropoffZone,
-    distanceInKm,
-    zonesConfig,
-    seats,
-  });
-  const driverRatio =
-    fare.finalFare > 0 ? fare.driverPay / fare.finalFare : 0.9;
-  const driverShare = round2(heldAmount * driverRatio);
-  const platformShare = round2(heldAmount - driverShare);
-  return { driverShare, platformShare };
-};
+export { splitEarnings };
 
 export type PaymentPaystack = Pick<
   PaystackService,
   | "initializeTransaction"
   | "verifyTransaction"
   | "refund"
+  | "getRefund"
+  | "findRefund"
   | "verifyWebhookSignature"
 >;
 
@@ -57,6 +38,8 @@ const channelToMethod = (
 
 export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
   const { paystack } = deps;
+  const { refundForBooking, refreshRefund, processDueRefunds } =
+    createRefundService({ paystack });
 
   const initializeCharge = async (
     passengerId: Types.ObjectId,
@@ -235,6 +218,7 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
                 gatewayResponse: verify.gatewayResponse,
                 paidAt: verify.paidAt,
                 customerEmail: verify.customerEmail,
+                fees: verify.fees ?? undefined,
               },
             },
           },
@@ -258,8 +242,7 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       session.endSession();
     }
 
-    const terminalStatuses = ["cancelled", "no_drivers", "expired"];
-    if (bookingStatus && terminalStatuses.includes(bookingStatus)) {
+    if (bookingStatus && ENDED_WITHOUT_TRIP.includes(bookingStatus)) {
       console.warn(
         `Late payment detected for ${bookingStatus} booking ${claimed.booking}. Triggering auto-refund.`,
       );
@@ -268,7 +251,7 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
       return {
         status: StatusCodes.OK,
         message: `Payment received but booking was already ${bookingStatus}. A refund has been automatically initiated.`,
-        data: { reference, escrowStatus: "refunded", amount: claimed.amount },
+        data: { reference, escrowStatus: "refunding", amount: claimed.amount },
       };
     }
 
@@ -286,10 +269,29 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
     };
   };
 
+  /** The passenger may have paid without us hearing yet, so ask Paystack. */
+  const checkPendingPayment = async (bookingId: string): Promise<void> => {
+    const tx = await PaymentTransaction.findOne({
+      booking: bookingId,
+      status: "pending",
+      escrowStatus: "none",
+    }).sort({ createdAt: -1 });
+    if (tx) await applyChargeSuccessByReference(tx.reference);
+  };
+
+  // A booking can have several payment attempts (a failed one, then one that
+  // worked). Use the one holding the money, or else the latest.
+  const findPaymentToSettle = async (bookingId: string) =>
+    (await PaymentTransaction.findOne({
+      booking: bookingId,
+      escrowStatus: "held",
+    })) ??
+    PaymentTransaction.findOne({ booking: bookingId }).sort({ createdAt: -1 });
+
   const releaseEscrowForBooking = async (
     bookingId: string,
   ): Promise<ServiceResponse> => {
-    const tx = await PaymentTransaction.findOne({ booking: bookingId });
+    const tx = await findPaymentToSettle(bookingId);
     if (!tx)
       return {
         status: StatusCodes.OK,
@@ -389,173 +391,29 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
     };
   };
 
-  const refundForBooking = async (
-    bookingId: string,
-  ): Promise<ServiceResponse> => {
-    const tx = await PaymentTransaction.findOne({ booking: bookingId });
-    if (!tx || tx.escrowStatus !== "held")
-      return { status: StatusCodes.OK, message: "No held funds to refund" };
-
-    const claimed = await PaymentTransaction.findOneAndUpdate(
-      { _id: tx._id, escrowStatus: "held" },
-      { $set: { escrowStatus: "refunding" } },
-      { returnDocument: "after" },
+  /**
+   * The safety net, run every minute: money still held for a trip that is over
+   * (say the server stopped halfway) goes to the driver or back to the passenger.
+   */
+  const settleMoney = async (): Promise<void> => {
+    const held = await PaymentTransaction.find({
+      escrowStatus: "held",
+    }).populate<{ booking: { _id: Types.ObjectId; status: string } | null }>(
+      "booking",
+      "status",
     );
-    if (!claimed)
-      return { status: StatusCodes.OK, message: "Refund already in progress" };
-
-    const amount = claimed.amount as number;
-
-    try {
-      await paystack.refund({ reference: claimed.reference });
-      const session = await mongoose.startSession();
+    for (const { booking } of held) {
+      if (!booking) continue;
+      const id = String(booking._id);
       try {
-        await session.withTransaction(async () => {
-          await postTransaction(
-            {
-              type: "refund",
-              reference: { kind: "booking", id: bookingId },
-              entries: [
-                { account: "escrow", direction: "debit", amount },
-                { account: "gateway", direction: "credit", amount },
-              ],
-            },
-            session,
-          );
-
-          await PaymentTransaction.updateOne(
-            { _id: claimed._id },
-            { $set: { escrowStatus: "refunded" } },
-            { session },
-          );
-          await Booking.updateOne(
-            { _id: bookingId },
-            { $set: { paymentStatus: "refunded" } },
-            { session },
-          );
-        });
-      } finally {
-        session.endSession();
+        if (booking.status === "completed") await releaseEscrowForBooking(id);
+        else if (ENDED_WITHOUT_TRIP.includes(booking.status))
+          await refundForBooking(id);
+      } catch (err) {
+        console.error(`[payments] could not settle booking ${id}`, err);
       }
-    } catch (err) {
-      await PaymentTransaction.updateOne(
-        { _id: claimed._id, escrowStatus: "refunding" },
-        { $set: { escrowStatus: "held" } },
-      );
-      throw err;
     }
-
-    return {
-      status: StatusCodes.OK,
-      message:
-        "Refund initiated. The passenger will receive funds in their account shortly.",
-      data: { reference: claimed.reference, amount },
-    };
-  };
-
-  const applyCancellationPenalty = async (
-    bookingId: string,
-  ): Promise<ServiceResponse> => {
-    const tx = await PaymentTransaction.findOne({ booking: bookingId });
-    if (!tx || tx.escrowStatus !== "held")
-      return { status: StatusCodes.OK, message: "No held funds to penalize" };
-
-    const booking = await Booking.findById(bookingId);
-    if (!booking?.driver)
-      return {
-        status: StatusCodes.BAD_REQUEST,
-        message: "Cannot apply penalty without assigned driver",
-      };
-
-    const claimed = await PaymentTransaction.findOneAndUpdate(
-      { _id: tx._id, escrowStatus: "held" },
-      { $set: { escrowStatus: "penalizing" as any } },
-      { returnDocument: "after" },
-    );
-    if (!claimed)
-      return {
-        status: StatusCodes.OK,
-        message: "Penalty action already in progress",
-      };
-
-    const held = claimed.amount as number;
-    const PENALTY_RATE = 0.3;
-    const penaltyAmount = round2(held * PENALTY_RATE);
-    const refundAmount = round2(held - penaltyAmount);
-
-    const { driverShare, platformShare } = splitEarnings(
-      penaltyAmount,
-      booking.pickup?.zoneId as string,
-      booking.destination?.zoneId as string,
-      booking.distanceKm as number,
-      booking.seatsRequested as number,
-    );
-    const walletKey = driverWalletKey(String(booking.driver));
-
-    try {
-      if (refundAmount > 0) {
-        await paystack.refund({
-          reference: claimed.reference,
-          amount: refundAmount,
-        });
-      }
-
-      const session = await mongoose.startSession();
-      try {
-        await session.withTransaction(async () => {
-          await postTransaction(
-            {
-              type: "penalty",
-              reference: { kind: "booking", id: bookingId },
-              entries: [
-                { account: "escrow", direction: "debit", amount: held },
-                {
-                  account: "gateway",
-                  direction: "credit",
-                  amount: refundAmount,
-                },
-                {
-                  account: walletKey,
-                  direction: "credit",
-                  amount: driverShare,
-                },
-                {
-                  account: "platform_revenue",
-                  direction: "credit",
-                  amount: platformShare,
-                },
-              ],
-            },
-            session,
-          );
-
-          await PaymentTransaction.updateOne(
-            { _id: claimed._id },
-            { $set: { escrowStatus: "penalty_applied" as any } },
-            { session },
-          );
-          await Booking.updateOne(
-            { _id: bookingId },
-            { $set: { paymentStatus: "penalty_applied" as any } },
-            { session },
-          );
-        });
-      } finally {
-        session.endSession();
-      }
-    } catch (err) {
-      await PaymentTransaction.updateOne(
-        { _id: claimed._id, escrowStatus: "penalizing" as any },
-        { $set: { escrowStatus: "held" } },
-      );
-      throw err;
-    }
-
-    return {
-      status: StatusCodes.OK,
-      message: "Cancellation penalty processed successfully",
-      data: { driverShare, platformShare, refundAmount },
-    };
+    await processDueRefunds();
   };
 
   const verifyAndApply = async (
@@ -595,6 +453,10 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
 
     if (event?.event === "charge.success" && event?.data?.reference) {
       await applyChargeSuccessByReference(event.data.reference);
+    } else if (event?.event?.startsWith("refund.")) {
+      const reference =
+        event.data?.transaction_reference ?? event.data?.transaction?.reference;
+      if (reference) await refreshRefund(reference);
     }
 
     await WebhookEvent.updateOne(
@@ -618,7 +480,8 @@ export const createPaymentService = (deps: { paystack: PaymentPaystack }) => {
     applyChargeSuccessByReference,
     releaseEscrowForBooking,
     refundForBooking,
-    applyCancellationPenalty,
+    checkPendingPayment,
+    settleMoney,
     verifyAndApply,
     handleWebhook,
   };

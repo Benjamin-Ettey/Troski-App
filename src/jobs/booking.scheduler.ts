@@ -4,6 +4,7 @@ import {
   expireUnansweredOffers,
   expireUnpaidBookings,
 } from "../booking/booking.service";
+import { endStaleRuns } from "../services/driver/run.service";
 import { runSingleton } from "../services/scheduler/leaderLock";
 
 const LOCK_TTL_MS = 60 * 1000; // 1 minute
@@ -29,6 +30,7 @@ export const startBookingScheduler = (): void => {
     try {
       // Prevents multiple pods/instances from expiring bookings simultaneously
       await runSingleton("booking-stale-expiry", LOCK_TTL_MS, async () => {
+        await endStaleRuns();
         await expireStaleRequests();
         await expireUnpaidBookings();
       });

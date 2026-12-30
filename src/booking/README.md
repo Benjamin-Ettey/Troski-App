@@ -10,7 +10,7 @@ The ride lifecycle — from a passenger's request to the trip ending and money s
 |---|---|
 | **`booking.service.ts`** | The booking service layer: `estimateFareService`, `acceptBookingService`, `declineBookingService`, `updateBookingStatusService` (arrived → in_progress → completed), `cancelBookingService`, `getMyBookingsService`, `getBookingByIdService`, `getBookingRideDetailsService`, plus helpers `maskSensitiveBooking`, `expireStaleRequests`, `expireUnansweredOffers` (30s without an answer → next driver) and `expireUnpaidBookings`. |
 | **`access.ts`** | `canAccessRideDetails` — the one rule for who may see the driver, vehicle and live location: only a passenger who has paid. |
-| **`lifecycle.service.ts`** | Trip resolution + money settlement: `completeBooking` (settle fare → driver wallet, free seat, notify), `expireBooking` (never-boarded → refund), `returnSeatToRun`, `resolveRunBookings` (what happens to a run's bookings when it ends). |
+| **`lifecycle.service.ts`** | Trip resolution + money settlement: `completeBooking` (settle fare → driver wallet, free seat, notify), `findAnotherDriver` (a driver dropped out → offer the trip to others, payment carried over), `returnSeatToRun`, `resolveRunBookings` (what happens to a run's bookings when it ends). |
 | **`tracking.service.ts`** | `broadcastRunLocation` — on each driver GPS tick, streams `van_location` to the passenger, fires the one-time `head_to_pickup` alert, and **geofence-auto-completes** the trip when the van reaches the destination. |
 
 ## End-to-end lifecycle
@@ -21,8 +21,9 @@ The ride lifecycle — from a passenger's request to the trip ending and money s
    driver marks arrived / in_progress ──▶ booking.updateBookingStatusService
    van reaches destination ──▶ tracking geofence ──▶ lifecycle.completeBooking
         └─ settle fare (payment.service.releaseEscrow) + returnSeatToRun + "trip_completed"
-   OR passenger/driver cancels ──▶ booking.cancelBookingService ─▶ refund + free seat
-   OR run ends with waiters ──▶ lifecycle.resolveRunBookings ─▶ complete riders / expire+refund waiters
+   OR passenger cancels ──▶ booking.cancelBookingService ─▶ refund + free seat
+   OR driver cancels ──▶ lifecycle.findAnotherDriver ─▶ next driver, or full refund if nobody
+   OR run ends with waiters ──▶ lifecycle.resolveRunBookings ─▶ complete riders / findAnotherDriver for waiters
 ```
 
 ## The rest of the booking system (kept in layer folders — pointers so you don't hunt)
@@ -45,7 +46,7 @@ The ride lifecycle — from a passenger's request to the trip ending and money s
 
 **Cross-system boundaries**
 - **Matching** (`src/matching/`) produces the Booking (`match.service.matchRideService`) and the supply query (`services/driver/run.service.findNearbyRuns`).
-- **Payments** (`src/services/payment/`) — `lifecycle.service` calls `paymentService.releaseEscrowForBooking` / `refundForBooking` at trip end/cancel.
+- **Payments** (`src/services/payment/`) — `lifecycle.service` calls `paymentService.releaseEscrowForBooking` / `refundForBooking` at trip end/cancel. Refund rules, retries and Paystack confirmation are in `refund.service.ts`.
 
 ## Tests
 - Offline: `phase5.sse` (SSE hub). Logic touched indirectly by `phase2.maps` (estimate).

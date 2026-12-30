@@ -57,6 +57,7 @@ The matcher touches these, but they belong to other domains — so they stay put
 |---|---|---|
 | `MATCH_READY_BUFFER_MIN` | 2 | Safety buffer added to the passenger's walk time |
 | `MATCH_MAX_WAIT_MIN` | 15 | Longest acceptable wait at the stop |
+| `MATCH_PAYMENT_LEAD_MIN` | 3 | Prefer trotros at least this many minutes away, so the passenger can pay first |
 | `MATCH_DEST_CORRIDOR_KM` | 1.5 | How far off the route a pickup or stop may be |
 | `GOOGLE_MAPS_API_KEY` | — | Routes + Geocoding; without it, straight-line fallbacks |
 | `REDIS_URL` | — | Enables the SSE backplane + Redis GEO |

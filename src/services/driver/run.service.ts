@@ -7,6 +7,7 @@ import { ServiceResponse } from "../../types/response.types";
 import { mapsService } from "../../matching/maps.service";
 import { broadcastRunLocation } from "../../booking/tracking.service";
 import { resolveRunBookings } from "../../booking/lifecycle.service";
+import { publish, driverChannel } from "../realtime/sse";
 import {
   isRedisEnabled,
   geoUpsert,
@@ -21,31 +22,41 @@ const STALE_RUN_MINUTES = 15;
 const staleRunCutoff = (): Date =>
   new Date(Date.now() - STALE_RUN_MINUTES * 60 * 1000);
 
+/**
+ * A driver whose phone has been silent for 15 minutes goes inactive: they get no
+ * more requests until they start a new run, and passengers waiting for them get
+ * another driver.
+ */
 export const endStaleRuns = async (): Promise<void> => {
-  const cutoff = staleRunCutoff();
-  const stale = await DriverRun.find({
-    status: "active",
-    lastLocationAt: { $lt: cutoff },
-  }).select("driver");
+  const silent = {
+    status: "active" as const,
+    lastLocationAt: { $lt: staleRunCutoff() },
+  };
+  const stale = await DriverRun.find(silent).select("driver");
 
-  if (!stale.length) return;
-
-  const runIds = stale.map((r) => r._id);
-  const driverIds = stale.map((r) => r.driver);
-
+  const ended: typeof stale = [];
   for (const run of stale) {
-    await resolveRunBookings(String(run._id), { completeInProgress: false });
+    const claimed = await DriverRun.findOneAndUpdate(
+      { _id: run._id, ...silent },
+      { $set: { status: "ended", endedAt: new Date() } },
+    );
+    if (claimed) ended.push(run);
   }
+  if (!ended.length) return;
 
-  await DriverRun.updateMany(
-    { _id: { $in: runIds } },
-    { $set: { status: "ended", endedAt: new Date() } },
-  );
   await DriverProfile.updateMany(
-    { _id: { $in: driverIds } },
+    { _id: { $in: ended.map((r) => r.driver) } },
     { $set: { isOnline: false } },
   );
-  await Promise.all(runIds.map((id) => geoRemove(String(id)).catch(() => {})));
+  await Promise.all(
+    ended.map((r) => geoRemove(String(r._id)).catch(() => {})),
+  );
+
+  // Last, because finding new drivers searches the active runs again.
+  for (const run of ended) {
+    publish(driverChannel(run.driver), "went_inactive", { runId: run._id });
+    await resolveRunBookings(String(run._id), { completeInProgress: false });
+  }
 };
 
 export const startRunService = async (

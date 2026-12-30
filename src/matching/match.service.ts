@@ -18,6 +18,8 @@ import { haversineKm } from "./locationLookup";
 import { quoteFare } from "./fareQuote.service";
 import { recordDemand, runClustering } from "./demand.service";
 import { servesRider } from "./routeFit";
+import { isPaid } from "../booking/access";
+import { paymentService } from "../services/payment/payment.service";
 import {
   publish,
   bookingChannel,
@@ -28,6 +30,9 @@ const SEARCH_RADIUS_KM = 5;
 // Many nearby trotros will be going elsewhere, so look past the closest few.
 const MAX_CANDIDATES = 100;
 export const OFFER_TIMEOUT_MS = 30 * 1000;
+// The passenger pays after the driver accepts, so prefer a trotro that won't have
+// driven past by then.
+const PAYMENT_LEAD_MIN = Number(process.env.MATCH_PAYMENT_LEAD_MIN || 3);
 const URBAN_SPEED_KMH = 25;
 const READY_BUFFER_MIN = Number(process.env.MATCH_READY_BUFFER_MIN || 2);
 const MAX_WAIT_MIN = Number(process.env.MATCH_MAX_WAIT_MIN || 15);
@@ -63,8 +68,16 @@ export const assessTiming = (
 
 export type Trip = { pickup: Coord; dest: Coord };
 
-/** The nearest trotro that is going this passenger's way, or null. */
-export const pickBestRun = (candidates: any[], { pickup, dest }: Trip) => {
+/**
+ * The nearest trotro that is going this passenger's way, or null. If they still
+ * have to pay, one far enough away to leave time for that comes first; a closer
+ * one is used only when there is no other.
+ */
+export const pickBestRun = (
+  candidates: any[],
+  { pickup, dest }: Trip,
+  { needsTimeToPay }: { needsTimeToPay: boolean },
+) => {
   const nearestFirst = candidates
     .map((run) => {
       const van = vanPosition(run);
@@ -77,6 +90,7 @@ export const pickBestRun = (candidates: any[], { pickup, dest }: Trip) => {
     .filter((c) => c.distanceToPickupKm <= SEARCH_RADIUS_KM)
     .sort((a, b) => a.distanceToPickupKm - b.distanceToPickupKm);
 
+  let tooClose = null;
   for (const { run, van, distanceToPickupKm } of nearestFirst) {
     // The trotro picks passengers up where they are, so there's no walk.
     const walkEta = 0;
@@ -89,9 +103,13 @@ export const pickBestRun = (candidates: any[], { pickup, dest }: Trip) => {
       { van, end, routePolyline: run.routePolyline },
       { pickup, dest },
     );
-    if (goingTheirWay) return { run, pickup, vanEta, walkEta, readyIn, waitMin };
+    if (!goingTheirWay) continue;
+
+    const match = { run, pickup, vanEta, walkEta, readyIn, waitMin };
+    if (!needsTimeToPay || vanEta >= PAYMENT_LEAD_MIN) return match;
+    tooClose ??= match;
   }
-  return null;
+  return tooClose;
 };
 
 /** What a driver's app receives for an offer. */
@@ -115,8 +133,8 @@ const sendOffer = (booking: any): void =>
 
 /**
  * After a driver declines or doesn't answer: offer the same booking to the next
- * trotro that fits, skipping everyone who already had their turn. If nobody is left, the booking ends as
- * "no_drivers". Returns whether another driver was found.
+ * trotro that fits, skipping everyone who already had their turn. If nobody is
+ * left, the booking ends as "no_drivers" and any payment is refunded. Returns whether another driver was found.
  */
 export const offerToNextDriver = async (bookingId: string): Promise<boolean> => {
   // Only while it's unassigned, so we never take it from a driver who has it.
@@ -145,13 +163,17 @@ export const offerToNextDriver = async (bookingId: string): Promise<boolean> => 
         lng: booking.destination.longitude,
       },
     },
+    { needsTimeToPay: !isPaid(booking) },
   );
 
   if (!next) {
     const ended = await Booking.findOneAndUpdate(unassigned, {
       $set: { status: "no_drivers" },
     });
-    if (ended) publish(bookingChannel(bookingId), "booking_declined", {});
+    if (ended) {
+      publish(bookingChannel(bookingId), "booking_declined", {});
+      await paymentService.refundForBooking(bookingId);
+    }
     return false;
   }
 
@@ -258,10 +280,14 @@ export const matchRideService = async (
   if (!candidates.length)
     return registerUnmetDemand("No trotro available near you right now.");
 
-  const chosen = pickBestRun(candidates, {
-    pickup: { lat: payload.pickupLat, lng: payload.pickupLng },
-    dest: { lat: payload.destLat, lng: payload.destLng },
-  });
+  const chosen = pickBestRun(
+    candidates,
+    {
+      pickup: { lat: payload.pickupLat, lng: payload.pickupLng },
+      dest: { lat: payload.destLat, lng: payload.destLng },
+    },
+    { needsTimeToPay: true },
+  );
   if (!chosen)
     return registerUnmetDemand("No nearby trotro is going your way right now.");
 
@@ -325,7 +351,7 @@ export const matchRideService = async (
   return {
     status: StatusCodes.CREATED,
     message: isLocked
-      ? "Request sent. Complete payment to unlock exact boarding point and driver details."
+      ? "Request sent. You can pay once a driver accepts."
       : `Request sent to driver. Estimated arrival in ~${chosen.vanEta} min.`,
     data: {
       booking: responseBooking,

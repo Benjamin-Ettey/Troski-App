@@ -32,6 +32,8 @@ const makePaystack = (
     customerEmail: "rider@example.com",
   }),
   refund: async ({ reference }) => ({ status: "pending", reference }),
+  getRefund: async (id) => ({ id, status: "processed", reference: "" }),
+  findRefund: async () => null,
   // Treat the "signature" as valid only if it is the real HMAC of the body.
   verifyWebhookSignature: (rawBody, signature) => {
     if (!signature) return false;
@@ -148,9 +150,17 @@ describe("Payments Step 3 — charge success holds funds in escrow", () => {
     await svc.applyChargeSuccessByReference(data.reference);
 
     const tx = await PaymentTransaction.findOne({ reference: data.reference });
-    expect(tx?.escrowStatus).toBe("refunded");
-    expect((await Booking.findById(bookingId))?.paymentStatus).toBe("refunded");
+    expect(tx?.escrowStatus).toBe("refunding");
+    expect(tx?.refund?.amount).toBe(7); // paid late, so they get all of it back
+    expect((await Booking.findById(bookingId))?.paymentStatus).toBe("refunding");
     expect(await getBalance("escrow")).toBe(0);
+  });
+
+  it("finds a payment we never heard about, before giving up on the booking", async () => {
+    const svc = createPaymentService({ paystack: makePaystack({ amount: 7 }) });
+    await svc.initializeCharge(passengerId, String(bookingId));
+    await svc.checkPendingPayment(String(bookingId));
+    expect((await Booking.findById(bookingId))?.paymentStatus).toBe("escrow_held");
   });
 
   it("does not hold funds when the payment did not succeed", async () => {

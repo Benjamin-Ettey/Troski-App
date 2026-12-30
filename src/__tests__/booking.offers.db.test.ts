@@ -12,12 +12,15 @@ import {
   acceptBookingService,
   cancelBookingService,
   declineBookingService,
+  expireStaleRequests,
   expireUnansweredOffers,
   expireUnpaidBookings,
   getBookingByIdService,
   updateBookingStatusService,
 } from "../booking/booking.service";
 import { bookingChannel } from "../booking/tracking.service";
+import PaymentTransaction from "../models/PaymentTransaction";
+import { endRunService, endStaleRuns } from "../services/driver/run.service";
 import { subscribe } from "../services/realtime/sse";
 import { connectTestDb, clearDb, closeTestDb } from "./helpers/db";
 
@@ -80,8 +83,8 @@ afterEach(clearDb);
 
 describe("when a driver declines", () => {
   it("offers the same booking to the next driver, then the one after", async () => {
-    const [a, b, c] = [await makeDriver(0.5), await makeDriver(1), await makeDriver(2)];
-    const goingElsewhere = await makeDriver(0.7, { lat: 5.534, lng: -0.42 });
+    const [a, b, c] = [await makeDriver(1.5), await makeDriver(2), await makeDriver(2.5)];
+    const goingElsewhere = await makeDriver(1.7, { lat: 5.534, lng: -0.42 });
     const { passengerId, bookingId } = await requestRide();
     const heardByPassenger = listen(bookingChannel(bookingId));
     const heardByB = listen(`driver_${b.profileId}`);
@@ -127,8 +130,8 @@ describe("when a driver declines", () => {
   });
 
   it("ignores a decline from a driver who wasn't offered it", async () => {
-    const a = await makeDriver(0.5);
-    const b = await makeDriver(1);
+    const a = await makeDriver(1.5);
+    const b = await makeDriver(2);
     const { bookingId } = await requestRide();
     const res = await declineBookingService(b.userId, bookingId);
     expect(res.status).toBe(StatusCodes.CONFLICT);
@@ -144,8 +147,8 @@ describe("when a driver doesn't answer", () => {
     );
 
   it("moves the offer on after 30 seconds, not before", async () => {
-    const a = await makeDriver(0.5);
-    const b = await makeDriver(1);
+    const a = await makeDriver(1.5);
+    const b = await makeDriver(2);
     const { bookingId } = await requestRide();
     const heardByA = listen(`driver_${a.profileId}`);
     const heardByB = listen(`driver_${b.profileId}`);
@@ -261,6 +264,119 @@ describe("the driver's live connection", () => {
     expect((await connect()).status).toBe(StatusCodes.UNAUTHORIZED);
     expect((await connect(passenger._id, "passenger")).status).toBe(StatusCodes.FORBIDDEN);
     expect((await connect(noVehicle.userId)).status).toBe(StatusCodes.FORBIDDEN);
+  });
+});
+
+describe("choosing a trotro the passenger has time to pay for", () => {
+  it("prefers one that won't drive past before they've paid", async () => {
+    await makeDriver(0.4); // about a minute away
+    const further = await makeDriver(2);
+    const { bookingId } = await requestRide();
+    expect((await Booking.findById(bookingId))?.driver).toEqual(further.profileId);
+  });
+
+  it("still uses a very close one when it's the only one", async () => {
+    const close = await makeDriver(0.4);
+    const { bookingId } = await requestRide();
+    expect((await Booking.findById(bookingId))?.driver).toEqual(close.profileId);
+  });
+});
+
+describe("when a driver drops out after the passenger paid", () => {
+  const paidRide = async () => {
+    const first = await makeDriver(1.5);
+    const ride = await requestRide();
+    await acceptBookingService(first.userId, ride.bookingId);
+    const booking = await Booking.findByIdAndUpdate(ride.bookingId, {
+      $set: { paymentStatus: "escrow_held" },
+    });
+    await PaymentTransaction.create({
+      passenger: ride.passengerId, booking: ride.bookingId,
+      amount: booking!.fareEstimate, reference: `test_${ride.bookingId}`,
+      status: "success", escrowStatus: "held",
+    });
+    return { first, ...ride };
+  };
+  const seats = async (d: { runId: unknown }) =>
+    (await DriverRun.findById(d.runId))?.availableSeats;
+
+  it("gives them another driver without paying again", async () => {
+    const { first, passengerId, bookingId } = await paidRide();
+    const second = await makeDriver(2);
+    const heard = listen(bookingChannel(bookingId));
+
+    const res = await cancelBookingService(first.userId, "driver", bookingId, "Flat tyre");
+    expect(res.status).toBe(StatusCodes.OK);
+    let booking = await Booking.findById(bookingId);
+    expect(booking?.status).toBe("requested");
+    expect(booking?.driver).toEqual(second.profileId);
+    expect(booking?.paymentStatus).toBe("escrow_held");
+    expect(await seats(first)).toBe(3);
+    expect(heard()).toContain("event: driver_dropped_out");
+
+    // The new driver stays hidden until they accept.
+    const seen = await getBookingByIdService(passengerId, "passenger", bookingId);
+    expect(JSON.stringify(seen.data)).not.toContain(String(second.profileId));
+
+    await acceptBookingService(second.userId, bookingId);
+    expect(heard()).toContain('"paymentRequired":false');
+    expect(heard()).toContain("event: ride_unlocked");
+    expect(await seats(second)).toBe(2);
+    await expireUnpaidBookings();
+    const arrived = await updateBookingStatusService(second.userId, bookingId, "arrived");
+    expect(arrived.status).toBe(StatusCodes.OK);
+  });
+
+  it("refunds everything when nobody else can take them", async () => {
+    const { first, bookingId } = await paidRide();
+    await cancelBookingService(first.userId, "driver", bookingId);
+    const booking = await Booking.findById(bookingId);
+    expect(booking?.status).toBe("no_drivers");
+    expect(booking?.paymentStatus).toBe("refunding");
+    const tx = await PaymentTransaction.findOne({ booking: bookingId });
+    expect(tx?.refund).toMatchObject({ amount: tx?.amount, charge: 0, penalty: 0 });
+  });
+
+  it("does the same when the driver ends their run", async () => {
+    const { first, bookingId } = await paidRide();
+    const second = await makeDriver(2);
+    await endRunService(first.userId);
+    expect((await Booking.findById(bookingId))?.driver).toEqual(second.profileId);
+  });
+
+  it("makes a silent driver inactive and moves their passenger on", async () => {
+    const { first, bookingId } = await paidRide();
+    const second = await makeDriver(2);
+    await DriverProfile.updateOne({ _id: first.profileId }, { $set: { isOnline: true } });
+    await DriverRun.updateOne(
+      { _id: first.runId },
+      { $set: { lastLocationAt: new Date(Date.now() - 16 * 60_000) } },
+    );
+    await Promise.all([endStaleRuns(), endStaleRuns()]);
+    expect((await DriverRun.findById(first.runId))?.status).toBe("ended");
+    expect((await DriverProfile.findById(first.profileId))?.isOnline).toBe(false);
+    expect((await Booking.findById(bookingId))?.driver).toEqual(second.profileId);
+    expect(await seats(first)).toBe(3);
+  });
+
+  it("gives a full 15 minutes to find the new driver", async () => {
+    const { first, bookingId } = await paidRide();
+    await makeDriver(2);
+    await Booking.collection.updateOne(
+      { _id: (await Booking.findById(bookingId))!._id },
+      { $set: { createdAt: new Date(Date.now() - 60 * 60_000), requestedAt: new Date(Date.now() - 60 * 60_000) } },
+    );
+    await cancelBookingService(first.userId, "driver", bookingId);
+    await expireStaleRequests();
+    expect((await Booking.findById(bookingId))?.status).toBe("requested");
+  });
+
+  it("tells a passenger who cancels exactly what they get back", async () => {
+    const { passengerId, bookingId } = await paidRide();
+    const res = await cancelBookingService(passengerId, "passenger", bookingId);
+    expect(res.message).toMatch(/GHS \d+\.\d\d will be refunded, after a GHS \d+\.\d\d payment charge/);
+    const twice = await cancelBookingService(passengerId, "passenger", bookingId);
+    expect(twice.status).toBe(StatusCodes.BAD_REQUEST);
   });
 });
 

@@ -202,11 +202,9 @@ Test and document the intended policy; do not silently treat a card payment as M
 
 The supplied controller tests coordinates with `!pickupLatitude` and similar checks. A valid coordinate value of `0` is treated as missing. Ghana test coordinates will normally be non-zero, but use numeric/null checks such as `Number.isFinite(Number(value))` rather than truthiness checks.
 
-### 2.11 Refund state is currently treated as complete too early
+### 2.11 Refunds (resolved)
 
-The supplied `refundForBooking()` changes the local transaction to `refunded` after Paystack accepts the refund request. The response text says the refund was initiated, but the internal state can be interpreted as a completed refund. The supplied webhook handler processes `charge.success`; refund-status reconciliation is not shown.
-
-Before real-money launch, distinguish at least refund requested/processing from refund completed, and reconcile the final provider refund result/webhook. Until that is implemented, manually verify the final refund status in the Paystack dashboard during sandbox testing and do not equate an accepted refund request with money received by the passenger.
+A refund now counts as done only when Paystack confirms it. Failed requests are retried. See 15.0.
 
 ### 2.12 Scheduler startup must be confirmed
 
@@ -799,6 +797,22 @@ If using GPS auto-completion, move the run location to within `DESTINATION_RADIU
 
 Use separate bookings for each scenario. Record seats and payment ledger state before each cancellation.
 
+### 15.0 Who pays what
+
+Payment is only possible after a driver has accepted.
+
+| What happened after payment | Trip | Passenger gets back |
+|---|---|---|
+| Passenger cancels before the driver arrives | Ends | Fare minus Paystack's charge |
+| Passenger cancels after the driver arrives | Ends | 70% of the fare, minus Paystack's charge. The 30% is shared by the driver and Troski |
+| Driver cancels, ends their run, or goes silent for 15 minutes | Offered to other drivers, payment carried over | Nothing to refund if another driver accepts; otherwise everything |
+| Passenger cancels while we look for a new driver | Ends | Everything |
+| Payment arrives after the booking timed out | Already ended | Everything |
+
+Paystack's charge is the exact `fees` value it reported for that payment. The app must show these rules **before** the passenger pays. The rules live in `refundBreakdown()` in `src/services/payment/refund.service.ts`.
+
+**How a refund moves:** `paymentStatus` goes `escrow_held` → `refunding` → `refunded`. `refunding` means Paystack has been asked or will be asked again; `refunded` means Paystack confirmed it through a `refund.processed` webhook, or when we checked after an hour without news. A request that fails is retried up to 8 times, waiting longer each time. After that `refund.status` on the payment becomes `needs_attention` and the server logs an error: someone must finish it in the Paystack dashboard.
+
 ### 15.1 Passenger cancels while still requested
 
 1. Create a requested booking.
@@ -812,7 +826,7 @@ Use separate bookings for each scenario. Record seats and payment ledger state b
 2. Confirm seats have been decremented.
 3. Passenger cancels while booking is `accepted`.
 
-**Expected:** Booking becomes `cancelled`; reserved seats are returned exactly once; held MoMo funds are sent to the refund path; no arrival penalty is applied.
+**Expected:** Booking becomes `cancelled`; reserved seats are returned exactly once; held funds are refunded minus Paystack's charge; no arrival penalty is applied.
 
 ### 15.3 Passenger cancels after driver arrival
 
@@ -820,14 +834,14 @@ Use separate bookings for each scenario. Record seats and payment ledger state b
 2. Driver marks it `arrived`.
 3. Passenger cancels.
 
-**Expected according to the supplied code:** `applyCancellationPenalty()` is called. The code currently uses a 30% penalty rate and calculates the remainder as a refund. Check the resulting ledger entries, driver share, platform share and refund amount. Confirm that this policy is disclosed in the app before relying on it.
+**Expected:** 30% of the fare is kept and shared by the driver and Troski. The rest is refunded minus Paystack's charge. The response message states the exact amounts.
 
 ### 15.4 Driver cancels
 
 1. Create and pay for a booking.
 2. Driver cancels before trip start.
 
-**Expected:** Booking becomes cancelled, seats are returned once, and the full refund path is attempted. The passenger is notified.
+**Expected:** The booking goes back to `requested` and is offered to the next driver, never to the one who cancelled. The seat is returned once and the payment stays held. The passenger receives `driver_dropped_out`, and does not pay again: `booking_accepted` has `paymentRequired: false` and is followed by `ride_unlocked`. If nobody accepts, the booking becomes `no_drivers` and the whole fare is refunded.
 
 ### 15.5 Unauthorized cancellation
 
@@ -847,7 +861,7 @@ Attempt cancellation after `in_progress` and after `completed`.
 
 Send two cancellation requests close together.
 
-**Expected:** Only one cancellation succeeds; seats are not returned twice; refund/penalty is not processed twice. If the current implementation allows a race here, fix it with a conditional atomic state transition before production.
+**Expected:** Only one cancellation succeeds; seats are not returned twice; refund/penalty is not processed twice.
 
 ---
 
@@ -863,7 +877,7 @@ The scheduler runs on a cron schedule, normally every minute.
 ### 16.1 Requested booking expires
 
 1. Create a booking and leave it `requested` without driver response.
-2. In a dedicated test database, set its `createdAt` older than 15 minutes or use a controlled clock in an automated test.
+2. In a dedicated test database, set its `requestedAt` older than 15 minutes or use a controlled clock in an automated test.
 3. Run the booking expiry job or wait for the next scheduler execution.
 
 **Expected:** Booking changes to `expired`, decline cache is cleared and `booking_expired` is published.
@@ -880,7 +894,7 @@ The scheduler runs on a cron schedule, normally every minute.
 - Booking becomes `cancelled` with `cancellation.by: "system"` and `reason: "payment_timeout"`.
 - Reserved seats are returned once.
 - Passenger and driver receive the cancellation notification.
-- No held payment is created.
+- Paystack is asked once more before cancelling, in case the passenger paid and we never heard. If they did, the booking stays active.
 
 ### 16.3 Accepted and paid booking does not hit unpaid expiry
 
@@ -910,18 +924,16 @@ Call `PATCH <DRIVER_BASE>/runs/end`.
 
 - Run becomes `ended` and driver becomes offline.
 - In-progress bookings are completed when `completeInProgress: true` is passed.
-- Accepted/arrived bookings are expired and their seats returned/refunds attempted.
-- Requested bookings are moved to `no_drivers`, their driver/run references are cleared and passengers receive a decline notification.
+- Accepted, arrived and requested bookings are offered to another driver, with any payment carried over (see 15.4).
 - Redis GEO record is removed if Redis is enabled.
 
 ### 17.2 Stale run ends after missed heartbeats
 
 1. Start a run.
 2. Stop sending location heartbeats.
-3. Wait past the 2-minute stale threshold.
-4. Trigger a match search or call the cleanup function in a test harness; `findNearbyRuns()` calls `endStaleRuns()`.
+3. Wait 15 minutes. The server checks every minute.
 
-**Expected:** Stale run is ended, driver goes offline, and attached bookings are resolved according to their states.
+**Expected:** The run is ended, the driver goes offline and gets no more requests until they start a new run, and waiting passengers are offered to another driver. A passenger already riding stays `in_progress` until the driver marks the trip `completed`.
 
 Do not use a long wait in every test run; in automated tests, control `lastLocationAt` or mock the clock.
 
@@ -1004,9 +1016,19 @@ Also verify:
 | `new_booking_offer` | A passenger wants a ride | `bookingId`, `pickupPoint`, `readyInMinutes`, `waitMinutes`, `expiresAt` |
 | `offer_expired` | The 30 seconds ran out; remove the offer | `bookingId` |
 | `booking_cancelled` | The booking was cancelled | `bookingId`, and `cancelledBy` or `reason: "payment_timeout"` |
+| `went_inactive` | No location for 15 minutes; start a new run to get requests again | `runId` |
 | `high_demand_alert` | A group of passengers is waiting nearby | See `GET /api/v1/driver/demand` |
 
-The passenger also receives `trying_next_driver` and `booking_cancelled` on `GET /api/v1/bookings/:id/track`.
+The passenger also receives these on `GET /api/v1/bookings/:id/track`:
+
+| Event | Meaning | Data |
+|---|---|---|
+| `trying_next_driver` | We're asking another driver | none |
+| `driver_dropped_out` | Their driver can't do the trip; we're finding another | `bookingId` |
+| `booking_accepted` | A driver accepted | `bookingId`, `paymentRequired` (`false` if already paid) |
+| `booking_cancelled` | The booking was cancelled | `bookingId`, and `cancelledBy` or `reason` |
+| `refund_started` | Money is on its way back | `bookingId`, `amount`, `charge`, `penalty` |
+| `refund_completed` | Paystack confirmed the refund | `bookingId`, `amount` |
 
 ---
 
@@ -1028,11 +1050,11 @@ For each financial scenario, compare the booking, payment transaction, ledger po
 - Driver/platform split matches the configured fare calculation.
 - Seats are returned once.
 
-### 20.3 Full refund
+### 20.3 Refund
 
-- Refund provider request is created.
-- Ledger refund posting reverses escrow/gateway balances once.
-- Booking and payment transaction refund states are reconciled to the actual provider result, not merely the API acceptance response.
+- When it starts: escrow is emptied, and the passenger's amount moves to `refunds_payable` (money we owe them).
+- When Paystack confirms: `refunds_payable` is emptied and `gateway` goes down by the same amount.
+- Paystack's charge, when the passenger covers it, is taken off `gateway` at the start.
 
 ### 20.4 Passenger cancellation penalty
 
@@ -1149,7 +1171,7 @@ Use this checklist while testing. Mark a test only after checking both the API r
 - [ ] Completion returns seats exactly once.
 - [ ] Passenger cancellation before arrival behaves correctly.
 - [ ] Passenger cancellation after arrival applies the disclosed penalty.
-- [ ] Driver cancellation triggers correct refund handling.
+- [ ] Driver cancellation finds another driver without a second payment, or refunds in full.
 - [ ] Duplicate cancellation cannot return seats/refund twice.
 - [ ] Requested booking expiry works.
 - [ ] Unpaid accepted booking expiry works.

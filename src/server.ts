@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import app from "./app";
 import { connectDB } from "./config/db.config";
 import { startPayoutScheduler } from "./services/payment/payout.scheduler";
+import { startRefundScheduler } from "./services/payment/refund.scheduler";
 import { startDemandScheduler } from "./jobs/demand.scheduler";
 import { startBookingScheduler } from "./jobs/booking.scheduler";
 import { initRedis, closeRedis } from "./services/realtime/redis";
@@ -23,6 +24,7 @@ const start = async () => {
     // import the app. Each is leader-locked, so it's safe to start on every
     // instance — only one instance actually runs a given job per tick.
     startPayoutScheduler();
+    startRefundScheduler();
     startDemandScheduler();
     startBookingScheduler();
 

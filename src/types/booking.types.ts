@@ -14,6 +14,7 @@ export type PaymentStatus =
   | "pending"
   | "escrow_held"
   | "released"
+  | "refunding"
   | "refunded"
   | "failed";
 

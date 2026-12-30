@@ -33,6 +33,22 @@ describe("Payments Step 5 — Paystack refund request (offline)", () => {
     expect(body.amount).toBe(700);
   });
 
+  it("finds an earlier refund for the same payment, ignoring failed ones", async () => {
+    const { fn, calls } = makeFetch({
+      status: true,
+      data: [
+        { id: 1, status: "processed", transaction_reference: "OTHER" },
+        { id: 2, status: "failed", transaction_reference: "REF_1" },
+        { id: 3, status: "pending", transaction_reference: "REF_1" },
+      ],
+    });
+    const svc = createPaystackService({ secretKey: "sk_test", fetchFn: fn });
+    const since = new Date("2026-12-29T10:00:00Z");
+    expect(await svc.findRefund({ reference: "REF_1", since })).toMatchObject({ id: 3 });
+    expect(await svc.findRefund({ reference: "REF_9", since })).toBeNull();
+    expect(calls[0].url).toContain("from=2026-12-29T09%3A59");
+  });
+
   it("omits amount for a full refund", async () => {
     const { fn, calls } = makeFetch({
       status: true,

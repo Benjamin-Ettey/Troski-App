@@ -28,6 +28,8 @@ const fakePaystack: PaymentPaystack = {
     customerEmail: "rider@example.com",
   }),
   refund: async ({ reference }) => ({ status: "pending", reference }),
+  getRefund: async (id) => ({ id, status: "processed", reference: "" }),
+  findRefund: async () => null,
   verifyWebhookSignature: () => true,
 };
 
@@ -82,6 +84,26 @@ const chargeToEscrow = async (svc: ReturnType<typeof createPaymentService>) => {
   return init.data.reference;
 };
 
+// The passenger's first payment fails (wrong PIN, low balance) and the second works.
+const failThenPay = async () => {
+  let attempts = 0;
+  const svc = createPaymentService({
+    paystack: {
+      ...fakePaystack,
+      verifyTransaction: async (reference) => ({
+        ...(await fakePaystack.verifyTransaction(reference)),
+        status: ++attempts === 1 ? "failed" : "success",
+      }),
+    },
+  });
+  await chargeToEscrow(svc);
+  await chargeToEscrow(svc);
+  const paid = await PaymentTransaction.findOne({ booking: bookingId, status: "success" });
+  expect(await PaymentTransaction.countDocuments({ booking: bookingId })).toBe(2);
+  expect(await getBalance("escrow")).toBe(7);
+  return { svc, paidReference: paid!.reference };
+};
+
 describe("Payments Step 4 — release escrow to driver on completion", () => {
   it("credits the driver wallet + platform revenue, empties escrow, and is idempotent", async () => {
     const svc = createPaymentService({ paystack: fakePaystack });
@@ -113,12 +135,39 @@ describe("Payments Step 4 — release escrow to driver on completion", () => {
     expect(await getBalance("escrow")).toBe(0);
   });
 
+  it("pays the driver when the first payment failed and the second worked", async () => {
+    const { svc } = await failThenPay();
+    const res = await svc.releaseEscrowForBooking(String(bookingId));
+    expect(res.status).toBe(StatusCodes.OK);
+    expect(await getBalance("escrow")).toBe(0);
+    const wallet = driverWalletKey(String(driverProfileId));
+    expect(await getBalance(wallet)).toBe(res.data.driverShare);
+    expect((await Booking.findById(bookingId))?.paymentStatus).toBe("released");
+
+    // Asking again doesn't pay twice.
+    const again = await svc.releaseEscrowForBooking(String(bookingId));
+    expect(again.message).toMatch(/already released/i);
+    expect(await getBalance(wallet)).toBe(res.data.driverShare);
+  });
+
   it("is a safe no-op when there is no escrowed payment", async () => {
     const svc = createPaymentService({ paystack: fakePaystack });
     const res = await svc.releaseEscrowForBooking(String(bookingId));
     expect(res.status).toBe(StatusCodes.OK);
     expect(res.message).toMatch(/no escrowed payment/i);
     expect(await getBalance("escrow")).toBe(0);
+  });
+
+  it("pays the driver later if the payout step was missed", async () => {
+    const svc = createPaymentService({ paystack: fakePaystack });
+    await chargeToEscrow(svc);
+    await svc.settleMoney(); // still riding, so nothing moves
+    expect(await getBalance("escrow")).toBe(7);
+
+    await Booking.updateOne({ _id: bookingId }, { $set: { status: "completed" } });
+    await svc.settleMoney();
+    expect(await getBalance("escrow")).toBe(0);
+    expect((await Booking.findById(bookingId))?.paymentStatus).toBe("released");
   });
 
   it("will not release funds that were never held", async () => {

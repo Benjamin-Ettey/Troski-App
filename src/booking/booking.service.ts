@@ -17,7 +17,11 @@ import { quoteFare } from "../matching/fareQuote.service";
 import { paymentService } from "../services/payment/payment.service";
 import { offerToNextDriver, OFFER_TIMEOUT_MS } from "../matching/match.service";
 import { canAccessRideDetails, isPaid, PAID_STATUSES } from "./access";
-import { completeBooking, returnSeatToRun } from "./lifecycle.service";
+import {
+  completeBooking,
+  findAnotherDriver,
+  returnSeatToRun,
+} from "./lifecycle.service";
 import {
   publish,
   bookingChannel,
@@ -27,6 +31,11 @@ import type { BookingStatus, CancelledBy } from "../types/booking.types";
 
 const REQUEST_EXPIRY_MINUTES = 15;
 const PAYMENT_WINDOW_MINUTES = 5;
+
+const BOOKING_CHANGED: ServiceResponse = {
+  status: StatusCodes.CONFLICT,
+  message: "This booking just changed. Please refresh and try again.",
+};
 
 const DRIVER_TRANSITIONS: Record<string, BookingStatus[]> = {
   accepted: ["arrived"],
@@ -68,7 +77,7 @@ export const expireStaleRequests = async (): Promise<void> => {
   const cutoff = requestExpiryCutoff();
   const expired = await Booking.find({
     status: "requested",
-    createdAt: { $lt: cutoff },
+    requestedAt: { $lt: cutoff },
   }).select("_id");
 
   for (const b of expired) {
@@ -78,6 +87,7 @@ export const expireStaleRequests = async (): Promise<void> => {
     );
     if (updated) {
       publish(bookingChannel(String(b._id)), "booking_expired", {});
+      await paymentService.refundForBooking(String(b._id));
     }
   }
 };
@@ -120,6 +130,12 @@ export const expireUnpaidBookings = async (): Promise<void> => {
   const overdue = await Booking.find(unpaid).select("_id");
 
   for (const { _id } of overdue) {
+    try {
+      await paymentService.checkPendingPayment(String(_id));
+    } catch (error) {
+      // If it turns out they did pay, the late payment is refunded in full.
+      console.error(`[booking] could not check payment for ${_id}`, error);
+    }
     // Re-checks "unpaid" in the same step, in case the payment just landed.
     const cancelled = await Booking.findOneAndUpdate(
       { _id, ...unpaid },
@@ -245,10 +261,7 @@ export const acceptBookingService = async (
       await session.abortTransaction();
       session.endSession();
 
-      await Booking.updateOne(
-        { _id: bookingId, status: "requested" },
-        { $set: { status: "no_drivers", driver: null, run: null } },
-      );
+      await findAnotherDriver(bookingId, profile._id);
 
       return {
         status: StatusCodes.CONFLICT,
@@ -265,10 +278,16 @@ export const acceptBookingService = async (
   }
 
   await booking.populate("passenger", "name phoneNumber profileImage");
+  // Already paid if an earlier driver dropped out.
+  const paid = isPaid(booking);
   publish(bookingChannel(bookingId), "booking_accepted", {
     bookingId: booking._id,
-    paymentRequired: booking.paymentMethod === "momo",
+    paymentRequired: !paid,
   });
+  if (paid)
+    publish(bookingChannel(bookingId), "ride_unlocked", {
+      bookingId: booking._id,
+    });
 
   return {
     status: StatusCodes.OK,
@@ -355,10 +374,13 @@ export const updateBookingStatusService = async (
     };
   }
 
-  booking.status = nextStatus;
-  const timestampField = STATUS_TIMESTAMP[nextStatus];
-  if (timestampField) (booking as any)[timestampField] = new Date();
-  await booking.save();
+  // Only if nothing changed meanwhile, such as the passenger cancelling.
+  const updated = await Booking.findOneAndUpdate(
+    { _id: bookingId, status: booking.status, driver: profile._id },
+    { $set: { status: nextStatus, [STATUS_TIMESTAMP[nextStatus]]: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!updated) return BOOKING_CHANGED;
 
   publish(
     bookingChannel(bookingId),
@@ -369,8 +391,24 @@ export const updateBookingStatusService = async (
   return {
     status: StatusCodes.OK,
     message: `Booking marked as ${nextStatus}`,
-    data: { booking },
+    data: { booking: updated },
   };
+};
+
+const cancelledMessage = (refund: {
+  amount: number;
+  charge: number;
+  penalty: number;
+}): string => {
+  const kept = [
+    refund.penalty > 0 &&
+      `a GHS ${refund.penalty.toFixed(2)} late-cancellation fee`,
+    refund.charge > 0 && `a GHS ${refund.charge.toFixed(2)} payment charge`,
+  ].filter(Boolean);
+  return (
+    `Booking cancelled. GHS ${refund.amount.toFixed(2)} will be refunded` +
+    (kept.length ? `, after ${kept.join(" and ")}.` : ".")
+  );
 };
 
 export const cancelBookingService = async (
@@ -405,45 +443,60 @@ export const cancelBookingService = async (
     };
   }
 
+  // The passenger still wants the trip, so find them someone else.
+  if (role === "driver") {
+    if (!(await findAnotherDriver(bookingId, booking.driver)))
+      return BOOKING_CHANGED;
+    return {
+      status: StatusCodes.OK,
+      message:
+        "You're no longer on this booking. We're finding the passenger another driver.",
+      data: { bookingId: booking._id },
+    };
+  }
+
+  const cancelled = await Booking.findOneAndUpdate(
+    { _id: bookingId, status: booking.status, driver: booking.driver },
+    {
+      $set: {
+        status: "cancelled",
+        cancellation: { by: role, reason, at: new Date() },
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!cancelled) return BOOKING_CHANGED;
+
   const seatsWereReserved =
     booking.status === "accepted" || booking.status === "arrived";
-  const penaltyApplies = booking.status === "arrived" && role === "passenger";
-
-  booking.status = "cancelled";
-  booking.cancellation = { by: role, reason, at: new Date() };
-  await booking.save();
-
   if (seatsWereReserved && booking.run) {
     await returnSeatToRun(booking.run, booking.seatsRequested as number);
   }
 
+  const event = { bookingId: booking._id, cancelledBy: role };
+  publish(bookingChannel(bookingId), "booking_cancelled", event);
+  if (booking.driver)
+    publish(driverChannel(booking.driver), "booking_cancelled", event);
+
+  let refund: { amount: number; charge: number; penalty: number } | undefined;
   try {
-    if (penaltyApplies) {
-      await paymentService.applyCancellationPenalty(String(booking._id));
-    } else {
-      await paymentService.refundForBooking(String(booking._id));
-    }
+    refund = (await paymentService.refundForBooking(bookingId)).data;
   } catch (error) {
-    console.error(
-      `[PAYMENT FAILURE] Failed to process refund/penalty for cancellation of booking ${booking._id}. Requires reconciliation.`,
-      error,
-    );
+    // Checked again every minute by the refund scheduler.
+    console.error(`[booking] refund for ${bookingId} not started yet`, error);
   }
 
   const refreshed = await Booking.findById(booking._id);
-
-  const event = { bookingId: booking._id, cancelledBy: role };
-  publish(bookingChannel(bookingId), "booking_cancelled", event);
-  if (refreshed?.driver)
-    publish(driverChannel(refreshed.driver), "booking_cancelled", event);
-
   return {
     status: StatusCodes.OK,
-    message: penaltyApplies
-      ? "Booking cancelled. Cancellation fee applied."
-      : "Booking cancelled",
+    message: refund ? cancelledMessage(refund) : "Booking cancelled",
     data: {
-      booking: maskSensitiveBooking(refreshed ?? booking, role, String(userId)),
+      booking: maskSensitiveBooking(
+        refreshed ?? cancelled,
+        role,
+        String(userId),
+      ),
+      refund,
     },
   };
 };

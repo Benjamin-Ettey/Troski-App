@@ -45,6 +45,13 @@ export type VerifyResult = {
   paidAt: string | null;
   gatewayResponse: string | null;
   customerEmail: string | null;
+  fees?: number | null; // what Paystack kept, in GHS
+};
+
+export type RefundResult = {
+  id?: number;
+  status: string; // pending | processing | processed | failed | needs-attention
+  reference: string;
 };
 
 export const toSubunit = (amountGhs: number): number =>
@@ -136,13 +143,14 @@ export const createPaystackService = ({
       paidAt: d.paid_at ?? null,
       gatewayResponse: d.gateway_response ?? null,
       customerEmail: d.customer?.email ?? null,
+      fees: d.fees != null ? fromSubunit(d.fees) : null,
     };
   };
 
   const refund = async (params: {
     reference: string;
     amount?: number;
-  }): Promise<{ status: string; reference: string }> => {
+  }): Promise<RefundResult> => {
     const json = await request("/refund", {
       method: "POST",
       body: {
@@ -151,9 +159,43 @@ export const createPaystackService = ({
       },
     });
     return {
+      id: json.data?.id,
       status: json.data?.status ?? "pending",
       reference: json.data?.transaction?.reference ?? params.reference,
     };
+  };
+
+  /** How a refund is going: pending, processing, processed, failed, needs-attention. */
+  const getRefund = async (id: number): Promise<RefundResult> => {
+    const { data } = await request(`/refund/${id}`);
+    return { id, status: data.status, reference: data.transaction_reference };
+  };
+
+  /** A refund already made for a payment since a given time, unless it failed. */
+  const findRefund = async (params: {
+    reference: string;
+    since: Date;
+  }): Promise<RefundResult | null> => {
+    // A minute of slack, in case Paystack's clock differs from ours.
+    const from = new Date(params.since.getTime() - 60_000).toISOString();
+    for (let page = 1; ; page++) {
+      const json = await request(
+        `/refund?perPage=100&page=${page}&from=${encodeURIComponent(from)}`,
+      );
+      const refunds: any[] = json.data ?? [];
+      const found = refunds.find(
+        (r) =>
+          (r.transaction_reference ?? r.transaction?.reference) ===
+            params.reference && r.status !== "failed",
+      );
+      if (found)
+        return {
+          id: found.id,
+          status: found.status,
+          reference: params.reference,
+        };
+      if (refunds.length < 100) return null;
+    }
   };
 
   const createTransferRecipient = async (params: {
@@ -222,6 +264,8 @@ export const createPaystackService = ({
     initializeTransaction,
     verifyTransaction,
     refund,
+    getRefund,
+    findRefund,
     createTransferRecipient,
     initiateTransfer,
     verifyWebhookSignature,

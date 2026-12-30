@@ -2,14 +2,16 @@
  * THE END-OF-TRIP CLERK — tidying up when a ride finishes.
  *
  * In plain words: when a trip ends (or is called off), this file does the
- * closing paperwork — pay the driver and free up the seat if the ride happened,
- * or refund the passenger if it didn't, and let the passenger's app know.
+ * closing paperwork — pay the driver and free up the seat — and lets the
+ * passenger's app know. If a driver drops out before the trip starts, it looks for
+ * another driver, and a passenger who has already paid doesn't pay again.
  */
 
 import { Types } from "mongoose";
 import Booking from "../models/Booking";
 import DriverRun from "../models/DriverRun";
 import { paymentService } from "../services/payment/payment.service";
+import { offerToNextDriver } from "../matching/match.service";
 import { publish, bookingChannel } from "../services/realtime/sse";
 
 export const returnSeatToRun = async (
@@ -61,22 +63,43 @@ export const completeBooking = async (bookingId: string): Promise<boolean> => {
   return true;
 };
 
-export const expireBooking = async (bookingId: string): Promise<boolean> => {
-  const booking = await Booking.findOneAndUpdate(
-    { _id: bookingId, status: { $in: ["accepted", "arrived"] } },
-    { $set: { status: "expired" } },
-    { new: true },
+/**
+ * The driver can't do this trip any more, so offer it to others. Any payment stays
+ * with the booking. Returns false if the booking was no longer theirs.
+ */
+export const findAnotherDriver = async (
+  bookingId: string,
+  driverId: unknown,
+): Promise<boolean> => {
+  const before = await Booking.findOneAndUpdate(
+    {
+      _id: bookingId,
+      driver: driverId as Types.ObjectId,
+      status: { $in: ["requested", "accepted", "arrived"] },
+    },
+    {
+      $set: {
+        status: "requested",
+        driver: null,
+        run: null,
+        vehicle: null,
+        requestedAt: new Date(),
+        pickupAlertSent: false,
+      },
+      $unset: { acceptedAt: 1, arrivedAt: 1 },
+      $addToSet: { declinedBy: driverId as Types.ObjectId },
+    },
+    { returnDocument: "before" },
   );
-  if (!booking) return false;
+  if (!before) return false;
 
-  if (booking.run) {
-    await returnSeatToRun(booking.run, booking.seatsRequested as number);
+  // A seat is only taken once a driver has accepted.
+  if (before.status !== "requested") {
+    if (before.run)
+      await returnSeatToRun(before.run, before.seatsRequested as number);
+    publish(bookingChannel(bookingId), "driver_dropped_out", { bookingId });
   }
-  await paymentService.refundForBooking(String(booking._id));
-
-  publish(bookingChannel(String(booking._id)), "trip_expired", {
-    bookingId: booking._id,
-  });
+  await offerToNextDriver(bookingId);
   return true;
 };
 
@@ -91,26 +114,10 @@ export const resolveRunBookings = async (
     }).select("_id");
     for (const b of riding) await completeBooking(String(b._id));
   }
+  // Everyone still waiting for this trotro gets another one.
   const waiting = await Booking.find({
     run: runId,
-    status: { $in: ["accepted", "arrived"] },
-  }).select("_id");
-  for (const b of waiting) await expireBooking(String(b._id));
-
-  const pending = await Booking.find({
-    run: runId,
-    status: "requested",
-  }).select("_id");
-  for (const p of pending) {
-    const updated = await Booking.findOneAndUpdate(
-      { _id: p._id, status: "requested" },
-      { $set: { status: "no_drivers", run: null, driver: null } },
-    );
-    // Anomaly 2.3: Publish SSE event to the passenger for tracking UI updates
-    if (updated) {
-      publish(bookingChannel(String(p._id)), "booking_declined", {
-        reason: "run_ended",
-      });
-    }
-  }
+    status: { $in: ["requested", "accepted", "arrived"] },
+  }).select("driver");
+  for (const b of waiting) await findAnotherDriver(String(b._id), b.driver);
 };
